@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
+import { KAFKA_TOPICS, publishKafkaEvent } from '../../shared/kafkaClient.js';
 import {
   getEncryptedCache,
   setEncryptedCache
@@ -69,6 +70,14 @@ router.post('/otp/send', async (req, res) => {
       });
     }
 
+    publishKafkaEvent({
+      clientId: 'auth-service',
+      topic: KAFKA_TOPICS.AUTH,
+      key: cleanEmail,
+      eventType: 'OTP_REQUESTED',
+      data: { email: cleanEmail, purpose: cleanPurpose }
+    }).catch(() => {});
+
     return res.json({
       ok: true,
       expiresInSeconds: result.expiresInSeconds,
@@ -123,6 +132,14 @@ router.post('/register', async (req, res) => {
     );
     const user = formatUser(rows[0]);
     const tokens = await issueSessionTokens(pool, user);
+
+    publishKafkaEvent({
+      clientId: 'auth-service',
+      topic: KAFKA_TOPICS.AUTH,
+      key: String(user.id),
+      eventType: 'USER_REGISTERED',
+      data: { userId: user.id, email: user.email, role: user.role }
+    }).catch(() => {});
 
     return res.status(201).json({ user, ...tokens });
   } catch (err) {
@@ -182,11 +199,25 @@ router.post('/login', async (req, res) => {
     const record = rows[0];
     const valid = await bcrypt.compare(String(password), record.password_hash);
     if (!valid) {
+      publishKafkaEvent({
+        clientId: 'auth-service',
+        topic: KAFKA_TOPICS.AUTH,
+        key: cleanEmail,
+        eventType: 'LOGIN_FAILED',
+        data: { email: cleanEmail, reason: 'invalid_password' }
+      }).catch(() => {});
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
     const user = formatUser(record);
     const tokens = await issueSessionTokens(pool, user);
+    publishKafkaEvent({
+      clientId: 'auth-service',
+      topic: KAFKA_TOPICS.AUTH,
+      key: String(user.id),
+      eventType: 'LOGIN_SUCCESS',
+      data: { userId: user.id, method: 'password' }
+    }).catch(() => {});
     return res.json({ user, ...tokens });
   } catch (err) {
     console.error('[auth-service] login error:', err);
