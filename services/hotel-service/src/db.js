@@ -1,4 +1,4 @@
-import { createMysqlPool } from '../../shared/mysqlPool.js';
+import { createMysqlPool, ensureMysqlIndex } from '../../shared/mysqlPool.js';
 
 let pool;
 
@@ -36,7 +36,10 @@ export async function ensureHotelSchema() {
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       PRIMARY KEY (id),
-      KEY idx_hotels_created_by (created_by)
+      KEY idx_hotels_created_by (created_by),
+      KEY idx_hotels_price_id (price, id DESC),
+      KEY idx_hotels_name (name),
+      FULLTEXT KEY idx_hotels_search (name, address, description)
     ) ENGINE=InnoDB
   `);
 
@@ -50,4 +53,23 @@ export async function ensureHotelSchema() {
       console.log(`[hotel-service] added column ${colName} to hotels`);
     }
   }
+
+  await ensureMysqlIndex(
+    db,
+    'hotels',
+    'idx_hotels_price_id',
+    'ALTER TABLE hotels ADD INDEX idx_hotels_price_id (price, id DESC)'
+  );
+  await ensureMysqlIndex(
+    db,
+    'hotels',
+    'idx_hotels_name',
+    'ALTER TABLE hotels ADD INDEX idx_hotels_name (name)'
+  );
+  await ensureMysqlIndex(
+    db,
+    'hotels',
+    'idx_hotels_search',
+    'ALTER TABLE hotels ADD FULLTEXT INDEX idx_hotels_search (name, address, description)'
+  );
 }
