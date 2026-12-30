@@ -7,6 +7,7 @@ import { compressionMiddleware } from '../../shared/compressionMiddleware.js';
 import { requireEnv } from '../../shared/env.js';
 import { configureHttpTimeouts } from '../../shared/httpTuning.js';
 import { requireInternalSecret } from '../../shared/internalAuth.js';
+import { warmKafkaProducer } from '../../shared/kafkaClient.js';
 import { warmRedisClient } from '../../shared/redisCipher.js';
 import { ensureReviewSchema, isSchemaReady } from './db.js';
 import reviewRoutes from './routes.js';
@@ -39,6 +40,7 @@ app.use('/reviews', requireInternalSecret(process.env.INTERNAL_SERVICE_SECRET), 
 const server = app.listen(PORT, HOST, () => {
   console.log(`[review-service] listening on http://${HOST}:${PORT}`);
   warmRedisClient();
+  warmKafkaProducer('review-service');
 });
 configureHttpTimeouts(server);
 
