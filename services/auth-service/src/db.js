@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { createMysqlPool } from '../../shared/mysqlPool.js';
+import { createMysqlPool, ensureMysqlIndex } from '../../shared/mysqlPool.js';
 
 let pool;
 
@@ -29,9 +29,24 @@ export async function ensureAuthSchema() {
       attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
       expires_at BIGINT NOT NULL,
       last_sent_at BIGINT NOT NULL,
-      PRIMARY KEY (purpose, email)
+      PRIMARY KEY (purpose, email),
+      KEY idx_email_otps_expires_at (expires_at)
     ) ENGINE=InnoDB
   `);
+
+  await ensureMysqlIndex(db, 'users', 'idx_users_role', 'ALTER TABLE users ADD INDEX idx_users_role (role)');
+  await ensureMysqlIndex(
+    db,
+    'refresh_tokens',
+    'idx_refresh_tokens_expires_at',
+    'ALTER TABLE refresh_tokens ADD INDEX idx_refresh_tokens_expires_at (expires_at)'
+  );
+  await ensureMysqlIndex(
+    db,
+    'email_otps',
+    'idx_email_otps_expires_at',
+    'ALTER TABLE email_otps ADD INDEX idx_email_otps_expires_at (expires_at)'
+  );
 
   const adminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
   const adminPassword = process.env.ADMIN_PASSWORD || '';
