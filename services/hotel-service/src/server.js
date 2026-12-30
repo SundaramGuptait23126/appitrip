@@ -7,6 +7,7 @@ import { configureHttpTimeouts } from '../../shared/httpTuning.js';
 import { requireInternalSecret } from '../../shared/internalAuth.js';
 import { warmRedisClient } from '../../shared/redisCipher.js';
 import { ensureHotelSchema } from './db.js';
+import { startHotelKafkaWorkers } from './kafkaWorkers.js';
 import hotelRoutes, { warmHotelListCache } from './routes.js';
 
 dotenv.config({ path: new URL('../.env', import.meta.url) });
@@ -46,6 +47,7 @@ async function start() {
   warmRedisClient().then((ready) => {
     if (ready) warmHotelListCache();
   });
+  startHotelKafkaWorkers();
 }
 
 start().catch((err) => {
