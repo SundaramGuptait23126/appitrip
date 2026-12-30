@@ -60,6 +60,27 @@ export async function ensureBookingSchema() {
       CREATE INDEX IF NOT EXISTS idx_bookings_user ON bookings (user_id, id DESC);
       CREATE INDEX IF NOT EXISTS idx_bookings_hotel_id ON bookings (hotel_id);
       CREATE INDEX IF NOT EXISTS idx_bookings_created_at ON bookings (created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS booking_outbox (
+        id BIGSERIAL PRIMARY KEY,
+        event_id VARCHAR(64) NOT NULL UNIQUE,
+        topic VARCHAR(120) NOT NULL,
+        partition_key VARCHAR(64) NOT NULL,
+        event_type VARCHAR(80) NOT NULL,
+        payload_json TEXT NOT NULL,
+        published_at TIMESTAMPTZ NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_booking_outbox_pending ON booking_outbox (published_at, id ASC);
+
+      CREATE TABLE IF NOT EXISTS booking_processed_events (
+        event_id VARCHAR(64) NOT NULL,
+        consumer_group VARCHAR(64) NOT NULL,
+        processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (event_id, consumer_group)
+      );
     `);
     schemaReady = true;
   })().finally(() => {
