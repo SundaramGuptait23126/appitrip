@@ -14,7 +14,9 @@ const REQUIRED_HOTEL_COLUMNS = [
   ['hotel_photo', 'MEDIUMTEXT NULL'],
   ['room_photos', 'LONGTEXT NULL'],
   ['checkin_time', "VARCHAR(20) NOT NULL DEFAULT '14:00'"],
-  ['checkout_time', "VARCHAR(20) NOT NULL DEFAULT '11:00'"]
+  ['checkout_time', "VARCHAR(20) NOT NULL DEFAULT '11:00'"],
+  ['avg_rating', 'DECIMAL(3, 2) NOT NULL DEFAULT 0.00'],
+  ['review_count', 'INT NOT NULL DEFAULT 0']
 ];
 
 /** Ensure hotels table and columns exist in hotel_db. */
@@ -72,4 +74,13 @@ export async function ensureHotelSchema() {
     'idx_hotels_search',
     'ALTER TABLE hotels ADD FULLTEXT INDEX idx_hotels_search (name, address, description)'
   );
+
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS processed_kafka_events (
+      event_id VARCHAR(64) NOT NULL,
+      consumer_group VARCHAR(64) NOT NULL,
+      processed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (event_id, consumer_group)
+    ) ENGINE=InnoDB
+  `);
 }
