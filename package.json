@@ -1,0 +1,12 @@
+{
+  "name": "appitrip-platform",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "bash scripts/start-dev.sh",
+    "dev": "bash scripts/start-dev.sh",
+    "backend": "bash scripts/start-all.sh",
+    "seed:goa": "npm --prefix services run seed:goa",
+    "secrets": "node scripts/generate-secrets.mjs"
+  }
+}
