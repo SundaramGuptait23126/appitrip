@@ -5,8 +5,9 @@ import { requireEnv } from '../../shared/env.js';
 import { getCloudinaryCloudName } from '../../shared/cloudinaryCdn.js';
 import { configureHttpTimeouts } from '../../shared/httpTuning.js';
 import { requireInternalSecret } from '../../shared/internalAuth.js';
+import { warmRedisClient } from '../../shared/redisCipher.js';
 import { ensureHotelSchema } from './db.js';
-import hotelRoutes from './routes.js';
+import hotelRoutes, { warmHotelListCache } from './routes.js';
 
 dotenv.config({ path: new URL('../.env', import.meta.url) });
 
@@ -42,6 +43,9 @@ async function start() {
     }
   });
   configureHttpTimeouts(server);
+  warmRedisClient().then((ready) => {
+    if (ready) warmHotelListCache();
+  });
 }
 
 start().catch((err) => {
