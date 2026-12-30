@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { uploadHotelMediaToCdn } from '../../shared/cloudinaryCdn.js';
+import { KAFKA_TOPICS, publishKafkaEvent } from '../../shared/kafkaClient.js';
 import { buildPaginationMeta, parsePagination } from '../../shared/pagination.js';
 import {
   bumpCacheVersion,
@@ -31,11 +32,13 @@ const LIST_COLUMNS = `
   checkin_time,
   checkout_time,
   stock,
+  avg_rating,
+  review_count,
   CASE WHEN JSON_VALID(room_photos) THEN JSON_LENGTH(room_photos) ELSE 0 END AS room_photo_count
 `.trim();
 
 const SELECT_COLUMNS =
-  'id, name, address, description, hotel_photo, room_photos, price, checkin_time, checkout_time, stock, created_by, created_at, updated_at';
+  'id, name, address, description, hotel_photo, room_photos, price, checkin_time, checkout_time, stock, avg_rating, review_count, created_by, created_at, updated_at';
 
 function toCardThumbUrl(url) {
   if (typeof url !== 'string') return url;
@@ -56,6 +59,8 @@ function formatHotelListRow(row) {
     checkin_time: row.checkin_time,
     checkout_time: row.checkout_time,
     stock: Number(row.stock),
+    avg_rating: Number(row.avg_rating || 0),
+    review_count: Number(row.review_count || 0),
     room_photo_count: Number(row.room_photo_count || 0)
   };
 }
@@ -330,8 +335,16 @@ router.post('/', async (req, res) => {
       `SELECT ${SELECT_COLUMNS} FROM hotels WHERE id = ? LIMIT 1`,
       [result.insertId]
     );
+    const hotel = formatHotelRow(rows[0]);
     await bumpCacheVersion('hotels');
-    return res.status(201).json({ hotel: formatHotelRow(rows[0]) });
+    publishKafkaEvent({
+      clientId: 'hotel-service',
+      topic: KAFKA_TOPICS.HOTEL,
+      key: String(hotel.id),
+      eventType: 'HOTEL_UPSERTED',
+      data: { hotelId: hotel.id, name: hotel.name, price: hotel.price, stock: hotel.stock }
+    }).catch(() => {});
+    return res.status(201).json({ hotel });
   } catch (err) {
     console.error('[hotel-service] create error:', err);
     return res.status(500).json({ error: 'Failed to register hotel' });
@@ -384,11 +397,19 @@ router.put('/:id', async (req, res) => {
       `SELECT ${SELECT_COLUMNS} FROM hotels WHERE id = ? LIMIT 1`,
       [hotelId]
     );
+    const hotel = formatHotelRow(rows[0]);
     await Promise.all([
       bumpCacheVersion('hotels'),
       delEncryptedCache(`hotels:item:${hotelId}`)
     ]);
-    return res.json({ hotel: formatHotelRow(rows[0]) });
+    publishKafkaEvent({
+      clientId: 'hotel-service',
+      topic: KAFKA_TOPICS.HOTEL,
+      key: String(hotelId),
+      eventType: 'HOTEL_UPSERTED',
+      data: { hotelId, name: hotel.name, price: hotel.price, stock: hotel.stock }
+    }).catch(() => {});
+    return res.json({ hotel });
   } catch (err) {
     console.error('[hotel-service] update error:', err);
     return res.status(500).json({ error: 'Failed to update hotel' });
@@ -418,6 +439,13 @@ router.delete('/:id', async (req, res) => {
       bumpCacheVersion('hotels'),
       delEncryptedCache(`hotels:item:${hotelId}`)
     ]);
+    publishKafkaEvent({
+      clientId: 'hotel-service',
+      topic: KAFKA_TOPICS.HOTEL,
+      key: String(hotelId),
+      eventType: 'HOTEL_DELETED',
+      data: { hotelId }
+    }).catch(() => {});
     return res.json({ deletedId: hotelId });
   } catch (err) {
     console.error('[hotel-service] delete error:', err);
