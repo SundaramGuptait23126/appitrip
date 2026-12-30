@@ -176,6 +176,18 @@ function validateSlug(slug) {
   return String(slug);
 }
 
+function sanitizeListQuery(payload) {
+  if (!payload || typeof payload !== 'object') return undefined;
+  const query = {};
+  for (const key of ['page', 'limit', 'search', 'price']) {
+    const val = payload[key];
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      query[key] = String(val).trim().slice(0, 120);
+    }
+  }
+  return Object.keys(query).length > 0 ? query : undefined;
+}
+
 const OP_ROUTES = {
   A1: { method: 'POST', path: () => '/gw/auth/register', cookieAction: 'set' },
   A2: { method: 'POST', path: () => '/gw/auth/login', cookieAction: 'set' },
@@ -184,22 +196,22 @@ const OP_ROUTES = {
   A5: { method: 'GET', path: () => '/gw/auth/me', requiresAuth: true },
   A6: { method: 'POST', path: () => '/gw/auth/otp/send', requiresAuth: false },
   A7: { method: 'POST', path: () => '/gw/auth/otp/login', cookieAction: 'set' },
-  P1: { method: 'GET', path: () => '/gw/products', requiresAuth: false },
+  P1: { method: 'GET', path: () => '/gw/products', requiresAuth: false, extractQuery: sanitizeListQuery },
   P2: { method: 'GET', path: (p) => `/gw/products/${validateId(p?.id)}`, requiresAuth: false },
   P3: { method: 'POST', path: () => '/gw/products', requiresAuth: true },
   P4: { method: 'PUT', path: (p) => `/gw/products/${validateId(p?.id)}`, requiresAuth: true },
   P5: { method: 'DELETE', path: (p) => `/gw/products/${validateId(p?.id)}`, requiresAuth: true },
-  H1: { method: 'GET', path: () => '/gw/hotels', requiresAuth: false },
+  H1: { method: 'GET', path: () => '/gw/hotels', requiresAuth: false, extractQuery: sanitizeListQuery },
   H2: { method: 'GET', path: (p) => `/gw/hotels/${validateId(p?.id)}`, requiresAuth: false },
   H3: { method: 'POST', path: () => '/gw/hotels', requiresAuth: true },
   H4: { method: 'PUT', path: (p) => `/gw/hotels/${validateId(p?.id)}`, requiresAuth: true },
   H5: { method: 'DELETE', path: (p) => `/gw/hotels/${validateId(p?.id)}`, requiresAuth: true },
   B1: { method: 'POST', path: () => '/gw/bookings', requiresAuth: true },
-  B2: { method: 'GET', path: () => '/gw/bookings', requiresAuth: true },
+  B2: { method: 'GET', path: () => '/gw/bookings', requiresAuth: true, extractQuery: sanitizeListQuery },
   L1: { method: 'GET', path: (p) => `/gw/partners/${validateSlug(p?.slug)}`, requiresAuth: false }
 };
 
-async function callLaptopGateway({ method, path, body, accessToken }) {
+async function callLaptopGateway({ method, path, query, body, accessToken }) {
   const baseUrl = (process.env.LAPTOP_GATEWAY_URL || '').replace(/\/+$/, '');
   const aesKey = process.env.GATEWAY_AES_KEY;
   const hmacKey = process.env.GATEWAY_HMAC_KEY;
@@ -209,7 +221,7 @@ async function callLaptopGateway({ method, path, body, accessToken }) {
   }
 
   const metaEnvelope = encryptGatewayEnvelope(
-    { method, path, accessToken: accessToken || null },
+    { method, path, ...(query ? { query } : {}), accessToken: accessToken || null },
     aesKey,
     hmacKey
   );
@@ -290,11 +302,13 @@ export default async function handler(req, res) {
     let newCookies = null;
 
     const targetPath = route.path(parsed.payload);
+    const targetQuery = route.extractQuery ? route.extractQuery(parsed.payload) : undefined;
     const upstreamBody = route.useRefreshBody ? { refreshToken } : parsed.payload;
 
     let result = await callLaptopGateway({
       method: route.method,
       path: targetPath,
+      query: targetQuery,
       body: upstreamBody,
       accessToken
     });
@@ -313,6 +327,7 @@ export default async function handler(req, res) {
         result = await callLaptopGateway({
           method: route.method,
           path: targetPath,
+          query: targetQuery,
           body: upstreamBody,
           accessToken
         });
