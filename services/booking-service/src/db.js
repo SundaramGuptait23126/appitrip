@@ -66,7 +66,10 @@ function buildPostgresConfig() {
       ssl,
       max: maxConnections,
       idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 10_000
+      connectionTimeoutMillis: 10_000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10_000,
+      allowExitOnIdle: false
     }
   };
 }
@@ -126,6 +129,8 @@ export async function ensureBookingSchema() {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS idx_bookings_user ON bookings (user_id, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_bookings_hotel_id ON bookings (hotel_id);
+      CREATE INDEX IF NOT EXISTS idx_bookings_created_at ON bookings (created_at DESC);
     `);
     schemaReady = true;
   })().finally(() => {
