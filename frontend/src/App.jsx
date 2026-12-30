@@ -293,6 +293,7 @@ export default function App() {
       {view === 'hotel-detail' && selectedHotel ? (
         <HotelDetailPage
           hotel={selectedHotel}
+          user={user}
           checkIn={checkIn}
           checkOut={checkOut}
           rooms={rooms}
@@ -310,6 +311,8 @@ export default function App() {
             setView('review-booking');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
+          onRequireLogin={() => setAuthModalOpen(true)}
+          onNotify={showNotice}
         />
       ) : view === 'review-booking' && selectedHotel ? (
         <ReviewBookingPage
