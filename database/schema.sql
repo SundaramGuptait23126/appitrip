@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
-  UNIQUE KEY uq_users_email (email)
+  UNIQUE KEY uq_users_email (email),
+  KEY idx_users_role (role)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS refresh_tokens (
@@ -36,6 +37,7 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
   PRIMARY KEY (id),
   UNIQUE KEY uq_refresh_token_hash (token_hash),
   KEY idx_refresh_user_id (user_id),
+  KEY idx_refresh_tokens_expires_at (expires_at),
   CONSTRAINT fk_refresh_user
     FOREIGN KEY (user_id) REFERENCES users(id)
     ON DELETE CASCADE
@@ -61,7 +63,9 @@ CREATE TABLE IF NOT EXISTS products (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
-  KEY idx_products_created_by (created_by)
+  KEY idx_products_created_by (created_by),
+  KEY idx_products_price_id (price, id DESC),
+  KEY idx_products_name (name)
 ) ENGINE=InnoDB;
 
 INSERT IGNORE INTO products (id, name, address, description, price, checkin_time, checkout_time, stock, created_by) VALUES
@@ -94,7 +98,10 @@ CREATE TABLE IF NOT EXISTS hotels (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
-  KEY idx_hotels_created_by (created_by)
+  KEY idx_hotels_created_by (created_by),
+  KEY idx_hotels_price_id (price, id DESC),
+  KEY idx_hotels_name (name),
+  FULLTEXT KEY idx_hotels_search (name, address, description)
 ) ENGINE=InnoDB;
 
 INSERT IGNORE INTO hotels (id, name, address, description, price, checkin_time, checkout_time, stock, created_by) VALUES
@@ -128,6 +135,8 @@ CREATE TABLE IF NOT EXISTS bookings (
   PRIMARY KEY (id),
   UNIQUE KEY uq_bookings_ref (booking_ref),
   KEY idx_bookings_user (user_id),
+  KEY idx_bookings_hotel_id (hotel_id),
+  KEY idx_bookings_created_at (created_at),
   CONSTRAINT fk_bookings_hotel
     FOREIGN KEY (hotel_id) REFERENCES hotels(id)
     ON DELETE CASCADE
