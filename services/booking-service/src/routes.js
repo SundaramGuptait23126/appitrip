@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
+import { buildPaginationMeta, parsePagination } from '../../shared/pagination.js';
 import {
+  bumpCacheVersion,
   delEncryptedCache,
-  getEncryptedCache,
-  setEncryptedCache
+  getVersionedEncryptedCache,
+  setVersionedEncryptedCache
 } from '../../shared/redisCipher.js';
 import { dispatchBookingConfirmation } from './bookingMailer.js';
 import { ensureBookingSchema, getPool } from './db.js';
@@ -34,9 +36,10 @@ function computeNights(checkIn, checkOut) {
 }
 
 function formatBookingRow(row) {
+  const { total_count: _ignoredCount, ...rest } = row;
   return {
-    ...row,
-    total_amount: Number(row.total_amount)
+    ...rest,
+    total_amount: Number(rest.total_amount)
   };
 }
 
@@ -148,10 +151,12 @@ router.get('/', async (req, res) => {
       return res.status(401).json({ error: 'Unauthorized' });
     }
 
-    const cacheKey = `bookings:user:${userId}`;
-    const cached = await getEncryptedCache(cacheKey, 60);
-    if (Array.isArray(cached)) {
-      return res.json({ bookings: cached.map(formatBookingRow) });
+    const { page, limit, offset } = parsePagination(req.query, { defaultLimit: 10, maxLimit: 50 });
+    const bookingNs = `bookings:${userId}`;
+    const logicalKey = `p${page}:l${limit}`;
+    const cached = await getVersionedEncryptedCache(bookingNs, logicalKey, 120);
+    if (cached.hit && cached.data && Array.isArray(cached.data.bookings)) {
+      return res.json(cached.data);
     }
 
     await ensureBookingSchema();
@@ -162,16 +167,30 @@ router.get('/', async (req, res) => {
               check_in, check_out, nights, rooms, adults,
               guest_title, guest_first_name, guest_last_name,
               guest_email, guest_phone, coupon_code, trip_secure,
-              payment_mode, total_amount, status, created_at
+              payment_mode, total_amount, status, created_at,
+              COUNT(*) OVER() AS total_count
        FROM bookings
        WHERE user_id = $1
-       ORDER BY id DESC`,
-      [userId]
+       ORDER BY id DESC
+       LIMIT $2 OFFSET $3`,
+      [userId, limit, offset]
     );
 
-    const bookings = rows.map(formatBookingRow);
-    await setEncryptedCache(cacheKey, bookings, 60);
-    return res.json({ bookings });
+    let total = rows.length > 0 ? Number(rows[0].total_count || 0) : 0;
+    if (rows.length === 0 && page > 1) {
+      const countRes = await pool.query(
+        'SELECT COUNT(*) AS total FROM bookings WHERE user_id = $1',
+        [userId]
+      );
+      total = Number(countRes.rows[0]?.total || 0);
+    }
+
+    const payload = {
+      bookings: rows.map(formatBookingRow),
+      pagination: buildPaginationMeta(page, limit, total)
+    };
+    setVersionedEncryptedCache(bookingNs, logicalKey, payload, 120, cached.version).catch(() => {});
+    return res.json(payload);
   } catch (err) {
     console.error('[booking-service] list bookings error:', err.message);
     return res.status(500).json({ error: 'Failed to load bookings' });
@@ -239,7 +258,10 @@ router.post('/', async (req, res) => {
     );
 
     const booking = formatBookingRow(rows[0]);
-    await delEncryptedCache(`bookings:user:${userId}`);
+    await Promise.all([
+      bumpCacheVersion(`bookings:${userId}`),
+      delEncryptedCache(`bookings:user:${userId}`)
+    ]);
 
     // Dispatch voucher email asynchronously after PostgreSQL commit so checkout stays fast
     dispatchBookingConfirmation(booking, req.get('x-user-email')).catch((mailErr) => {
