@@ -15,6 +15,22 @@ import {
 import { gatewayApi } from './lib/cipherClient.js';
 import { formatDateDisplay, formatTime12h } from './lib/formatters.js';
 
+const HOTELS_PAGE_SIZE = 12;
+
+function getPageNumbers(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages = [1];
+  const start = Math.max(2, currentPage - 1);
+  const end = Math.min(totalPages - 1, currentPage + 1);
+  if (start > 2) pages.push('...');
+  for (let p = start; p <= end; p += 1) pages.push(p);
+  if (end < totalPages - 1) pages.push('...');
+  pages.push(totalPages);
+  return pages;
+}
+
 const PRICE_BUCKETS = [
   { id: 'all', label: '₹0-₹1500, ₹1500-₹2500,...' },
   { id: 'budget', label: '₹0 - ₹2,500' },
@@ -40,6 +56,15 @@ export default function App() {
   const [offerTab, setOfferTab] = useState('Hotels');
   const [products, setProducts] = useState([]);
   const [appliedSearch, setAppliedSearch] = useState('');
+  const [hotelPage, setHotelPage] = useState(1);
+  const [hotelPagination, setHotelPagination] = useState({
+    page: 1,
+    limit: HOTELS_PAGE_SIZE,
+    total: 0,
+    totalPages: 1,
+    hasNext: false,
+    hasPrev: false
+  });
   const [loadingDeals, setLoadingDeals] = useState(true);
   const [toast, setToast] = useState({ type: '', text: '' });
 
@@ -66,15 +91,65 @@ export default function App() {
     }, 4000);
   }
 
-  async function fetchBackendDeals() {
+  async function fetchBackendDeals(overrides = {}) {
+    const targetPage = overrides.page ?? hotelPage;
+    const targetSearch = overrides.search !== undefined ? overrides.search : appliedSearch;
+    const targetPrice = overrides.price !== undefined ? overrides.price : priceBucket;
+
     setLoadingDeals(true);
     try {
-      const data = await gatewayApi.listHotels();
+      const data = await gatewayApi.listHotels({
+        page: targetPage,
+        limit: HOTELS_PAGE_SIZE,
+        search: targetSearch,
+        price: targetPrice
+      });
       setProducts(data.hotels || []);
+      if (data.pagination) {
+        setHotelPagination(data.pagination);
+        setHotelPage(data.pagination.page);
+      } else {
+        const count = (data.hotels || []).length;
+        setHotelPagination({
+          page: 1,
+          limit: HOTELS_PAGE_SIZE,
+          total: count,
+          totalPages: 1,
+          hasNext: false,
+          hasPrev: false
+        });
+      }
     } catch (err) {
       showNotice('error', err.message || 'Could not load hotels');
     } finally {
       setLoadingDeals(false);
+    }
+  }
+
+  function applyCatalogFilter({ search = appliedSearch, price = priceBucket, scroll = false } = {}) {
+    setAppliedSearch(search);
+    setPriceBucket(price);
+    setHotelPage(1);
+    fetchBackendDeals({ page: 1, search, price });
+    if (scroll) {
+      dealsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  function handlePageChange(nextPage) {
+    if (nextPage < 1 || nextPage > hotelPagination.totalPages || nextPage === hotelPage) return;
+    setHotelPage(nextPage);
+    fetchBackendDeals({ page: nextPage });
+    dealsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function hydrateHotelDetails(hotel, onLoaded) {
+    if (!hotel?.id || Array.isArray(hotel.room_photos)) return;
+    try {
+      const res = await gatewayApi.getHotel(hotel.id);
+      if (res?.hotel) onLoaded(res.hotel);
+    } catch {
+      // Keep lean card snapshot if detail hydration fails
     }
   }
 
@@ -102,7 +177,7 @@ export default function App() {
       } catch {
         setUser(null);
       }
-      await fetchBackendDeals();
+      await fetchBackendDeals({ page: 1, search: '', price: 'all' });
     })();
   }, []);
 
@@ -117,26 +192,11 @@ export default function App() {
     return matches.length > 0 ? matches : OFFERS;
   }, [offerTab]);
 
-  const filteredDeals = useMemo(() => {
-    const term = appliedSearch.trim().toLowerCase().split(',')[0].trim();
-    return products.filter((item) => {
-      const price = Number(item.price);
-      if (priceBucket === 'budget' && price > 2500) return false;
-      if (priceBucket === 'mid' && (price <= 2500 || price > 6000)) return false;
-      if (priceBucket === 'luxury' && price <= 6000) return false;
-      if (!term || term === 'all') return true;
-      const hay = `${item.name} ${item.address || ''} ${item.description || ''}`.toLowerCase();
-      return hay.includes(term);
-    });
-  }, [products, appliedSearch, priceBucket]);
-
   const checkInInfo = formatDateDisplay(checkIn);
   const checkOutInfo = formatDateDisplay(checkOut);
 
   async function handleSearch() {
-    await fetchBackendDeals();
-    setAppliedSearch(cityQuery);
-    dealsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    applyCatalogFilter({ search: cityQuery, price: priceBucket, scroll: true });
   }
 
   async function handleLogout() {
@@ -156,6 +216,16 @@ export default function App() {
     setSelectedHotel(hotel);
     setView('hotel-detail');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    hydrateHotelDetails(hotel, (fullHotel) => {
+      setSelectedHotel((curr) => (curr?.id === fullHotel.id ? fullHotel : curr));
+    });
+  }
+
+  function openHotelGallery(hotel) {
+    setGalleryHotel(hotel);
+    hydrateHotelDetails(hotel, (fullHotel) => {
+      setGalleryHotel((curr) => (curr?.id === fullHotel.id ? fullHotel : curr));
+    });
   }
 
   function handleOpenHotelForm(hotelToEdit = null) {
@@ -170,6 +240,11 @@ export default function App() {
     }
     setEditingHotel(hotelToEdit);
     setHotelModalOpen(true);
+    if (hotelToEdit) {
+      hydrateHotelDetails(hotelToEdit, (fullHotel) => {
+        setEditingHotel((curr) => (curr?.id === fullHotel.id ? fullHotel : curr));
+      });
+    }
   }
 
   function toggleWishlist(id) {
@@ -229,7 +304,7 @@ export default function App() {
             setCheckOut(newOut);
           }}
           onToggleWishlist={toggleWishlist}
-          onOpenGallery={(h) => setGalleryHotel(h)}
+          onOpenGallery={(h) => openHotelGallery(h)}
           onBookThisNow={(opt) => {
             setSelectedRoomOption(opt);
             setView('review-booking');
@@ -521,7 +596,7 @@ export default function App() {
                 <select
                   className="price-select"
                   value={priceBucket}
-                  onChange={(e) => setPriceBucket(e.target.value)}
+                  onChange={(e) => applyCatalogFilter({ search: appliedSearch, price: e.target.value })}
                 >
                   {PRICE_BUCKETS.map((b) => (
                     <option key={b.id} value={b.id}>
@@ -541,7 +616,7 @@ export default function App() {
                   className="trend-chip"
                   onClick={() => {
                     setCityQuery(place);
-                    setAppliedSearch(place);
+                    applyCatalogFilter({ search: place, price: priceBucket, scroll: true });
                   }}
                 >
                   {place}
@@ -553,7 +628,7 @@ export default function App() {
                   className="trend-chip clear"
                   onClick={() => {
                     setCityQuery('');
-                    setAppliedSearch('');
+                    applyCatalogFilter({ search: '', price: 'all' });
                   }}
                 >
                   Show All Deals
@@ -594,7 +669,7 @@ export default function App() {
               className="view-all-btn"
               onClick={() => {
                 setOfferTab('All Offers');
-                setAppliedSearch('');
+                applyCatalogFilter({ search: '', price: 'all' });
               }}
             >
               VIEW ALL →
@@ -641,8 +716,7 @@ export default function App() {
                 style={{ background: brand.gradient }}
                 onClick={() => {
                   setCityQuery(brand.location);
-                  setAppliedSearch(brand.location);
-                  dealsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  applyCatalogFilter({ search: brand.location, price: priceBucket, scroll: true });
                 }}
               >
                 <span className="hotel-badge">{brand.tag}</span>
@@ -676,137 +750,170 @@ export default function App() {
 
           {loadingDeals ? (
             <p className="muted-sub">Loading encrypted hotel inventory...</p>
-          ) : filteredDeals.length === 0 ? (
+          ) : products.length === 0 ? (
             <div className="empty-deals">
               <p>No live hotels matched &quot;{appliedSearch}&quot;.</p>
               <button
                 type="button"
                 className="secondary-pill"
                 onClick={() => {
-                  setAppliedSearch('');
-                  setPriceBucket('all');
+                  setCityQuery('');
+                  applyCatalogFilter({ search: '', price: 'all' });
                 }}
               >
-                Show All Registered Hotels ({products.length})
+                Show All Registered Hotels
               </button>
             </div>
           ) : (
-            <div className="deals-grid">
-              {filteredDeals.map((item) => {
-                const isWish = wishlistIds.includes(item.id);
-                const isAdmin = user?.role === 'admin';
-                const roomPhotos = Array.isArray(item.room_photos) ? item.room_photos : [];
-                return (
-                  <article
-                    key={item.id}
-                    className="deal-card clickable"
-                    onClick={() => openHotelDetail(item)}
-                  >
-                    <div className="hotel-cover">
-                      {item.hotel_photo ? (
-                        <img src={item.hotel_photo} alt={item.name} />
-                      ) : (
-                        <div className="hotel-cover-placeholder">
-                          <span>APPITRIP VERIFIED STAY</span>
+            <>
+              <div className="deals-grid">
+                {products.map((item) => {
+                  const isWish = wishlistIds.includes(item.id);
+                  const isAdmin = user?.role === 'admin';
+                  const roomPhotos = Array.isArray(item.room_photos) ? item.room_photos : [];
+                  const roomPhotoCount = item.room_photo_count ?? roomPhotos.length;
+                  return (
+                    <article
+                      key={item.id}
+                      className="deal-card clickable"
+                      onClick={() => openHotelDetail(item)}
+                    >
+                      <div className="hotel-cover">
+                        {item.hotel_photo ? (
+                          <img src={item.hotel_photo} alt={item.name} loading="lazy" decoding="async" />
+                        ) : (
+                          <div className="hotel-cover-placeholder">
+                            <span>APPITRIP VERIFIED STAY</span>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          className={`wish-btn overlay ${isWish ? 'active' : ''}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleWishlist(item.id);
+                          }}
+                          title="Save to Wishlist"
+                        >
+                          ♥
+                        </button>
+                        {roomPhotoCount > 0 && (
+                          <button
+                            type="button"
+                            className="rooms-count-pill"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openHotelGallery(item);
+                            }}
+                          >
+                            🛏 {roomPhotoCount} Room Photo{roomPhotoCount > 1 ? 's' : ''}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="deal-body-pad">
+                        <h4>{item.name}</h4>
+                        {item.address && <p className="hotel-address">📍 {item.address}</p>}
+                        <p className="hotel-timings">
+                          🕒 Check-in: <strong>{formatTime12h(item.checkin_time)}</strong> • Check-out:{' '}
+                          <strong>{formatTime12h(item.checkout_time)}</strong>
+                        </p>
+                        <p className="deal-desc">{item.description || 'Verified AppiTrip stay & package'}</p>
+
+                        <div className="deal-footer">
+                          <div>
+                            <strong className="deal-price">₹{Number(item.price).toLocaleString('en-IN')}</strong>
+                            <span className="deal-stock"> / night • {item.stock} rooms</span>
+                          </div>
+                          <div className="deal-btns">
+                            <button
+                              type="button"
+                              className="book-pill"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openHotelDetail(item);
+                              }}
+                            >
+                              View &amp; Book
+                            </button>
+                            {isAdmin && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="mini-btn"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleOpenHotelForm(item);
+                                  }}
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className="mini-btn danger"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteListing(item.id);
+                                  }}
+                                >
+                                  Delete
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {hotelPagination.total > 0 && (
+                <div className="pagination-bar">
+                  <span className="page-summary">
+                    Showing {(hotelPagination.page - 1) * hotelPagination.limit + 1}–
+                    {Math.min(hotelPagination.page * hotelPagination.limit, hotelPagination.total)} of{' '}
+                    {hotelPagination.total} hotels
+                  </span>
+                  {hotelPagination.totalPages > 1 && (
+                    <div className="page-controls">
+                      <button
+                        type="button"
+                        className="page-btn"
+                        disabled={!hotelPagination.hasPrev}
+                        onClick={() => handlePageChange(hotelPagination.page - 1)}
+                      >
+                        ← Prev
+                      </button>
+                      {getPageNumbers(hotelPagination.page, hotelPagination.totalPages).map((entry, idx) =>
+                        entry === '...' ? (
+                          <span key={`ellipsis-${idx}`} className="page-ellipsis">
+                            …
+                          </span>
+                        ) : (
+                          <button
+                            key={entry}
+                            type="button"
+                            className={`page-btn ${entry === hotelPagination.page ? 'active' : ''}`}
+                            onClick={() => handlePageChange(entry)}
+                          >
+                            {entry}
+                          </button>
+                        )
                       )}
                       <button
                         type="button"
-                        className={`wish-btn overlay ${isWish ? 'active' : ''}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleWishlist(item.id);
-                        }}
-                        title="Save to Wishlist"
+                        className="page-btn"
+                        disabled={!hotelPagination.hasNext}
+                        onClick={() => handlePageChange(hotelPagination.page + 1)}
                       >
-                        ♥
+                        Next →
                       </button>
-                      {roomPhotos.length > 0 && (
-                        <button
-                          type="button"
-                          className="rooms-count-pill"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setGalleryHotel(item);
-                          }}
-                        >
-                          🛏 {roomPhotos.length} Room Photo{roomPhotos.length > 1 ? 's' : ''}
-                        </button>
-                      )}
                     </div>
-
-                    <div className="deal-body-pad">
-                      <h4>{item.name}</h4>
-                      {item.address && <p className="hotel-address">📍 {item.address}</p>}
-                      <p className="hotel-timings">
-                        🕒 Check-in: <strong>{formatTime12h(item.checkin_time)}</strong> • Check-out:{' '}
-                        <strong>{formatTime12h(item.checkout_time)}</strong>
-                      </p>
-                      <p className="deal-desc">{item.description || 'Verified AppiTrip stay & package'}</p>
-
-                      {roomPhotos.length > 0 && (
-                        <div className="mini-room-strip">
-                          {roomPhotos.slice(0, 4).map((src, idx) => (
-                            <img
-                              key={`${item.id}-r-${idx}`}
-                              src={src}
-                              alt={`${item.name} room ${idx + 1}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setGalleryHotel(item);
-                              }}
-                            />
-                          ))}
-                        </div>
-                      )}
-
-                      <div className="deal-footer">
-                        <div>
-                          <strong className="deal-price">₹{Number(item.price).toLocaleString('en-IN')}</strong>
-                          <span className="deal-stock"> / night • {item.stock} rooms</span>
-                        </div>
-                        <div className="deal-btns">
-                          <button
-                            type="button"
-                            className="book-pill"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openHotelDetail(item);
-                            }}
-                          >
-                            View &amp; Book
-                          </button>
-                          {isAdmin && (
-                            <>
-                              <button
-                                type="button"
-                                className="mini-btn"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleOpenHotelForm(item);
-                                }}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                className="mini-btn danger"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDeleteListing(item.id);
-                                }}
-                              >
-                                Delete
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </section>
 
@@ -820,8 +927,7 @@ export default function App() {
                 className="dest-item"
                 onClick={() => {
                   setCityQuery(`${dest.city}, India`);
-                  setAppliedSearch(dest.city);
-                  dealsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  applyCatalogFilter({ search: dest.city, price: priceBucket, scroll: true });
                 }}
               >
                 <span className="dest-avatar" style={{ background: dest.gradient }}>
@@ -924,16 +1030,19 @@ export default function App() {
                 ×
               </button>
             </div>
+            {galleryHotel.room_photos === undefined && (galleryHotel.room_photo_count || 0) > 0 && (
+              <p className="muted-sub">Loading CDN room photos...</p>
+            )}
             <div className="gallery-grid">
               {galleryHotel.hotel_photo && (
                 <figure className="gallery-fig">
-                  <img src={galleryHotel.hotel_photo} alt={`${galleryHotel.name} exterior`} />
+                  <img src={galleryHotel.hotel_photo} alt={`${galleryHotel.name} exterior`} loading="lazy" decoding="async" />
                   <figcaption>Hotel Cover Photo</figcaption>
                 </figure>
               )}
               {(galleryHotel.room_photos || []).map((src, idx) => (
                 <figure key={idx} className="gallery-fig">
-                  <img src={src} alt={`Room ${idx + 1}`} />
+                  <img src={src} alt={`Room ${idx + 1}`} loading="lazy" decoding="async" />
                   <figcaption>Room Photo #{idx + 1}</figcaption>
                 </figure>
               ))}
