@@ -815,7 +815,14 @@ export default function App() {
                       </div>
 
                       <div className="deal-body-pad">
-                        <h4>{item.name}</h4>
+                        <div className="deal-title-line">
+                          <h4>{item.name}</h4>
+                          {Number(item.review_count) > 0 && (
+                            <span className="card-rating-pill">
+                              ★ {Number(item.avg_rating).toFixed(1)} ({item.review_count})
+                            </span>
+                          )}
+                        </div>
                         {item.address && <p className="hotel-address">📍 {item.address}</p>}
                         <p className="hotel-timings">
                           🕒 Check-in: <strong>{formatTime12h(item.checkin_time)}</strong> • Check-out:{' '}
