@@ -9,6 +9,7 @@
     "start:hotel": "node hotel-service/src/server.js",
     "start:booking": "node booking-service/src/server.js",
     "seed:goa": "node hotel-service/src/seedGoaHotels.js",
+    "seed:cities": "node hotel-service/src/seedCityHotels.js",
     "start:gateway": "node api-gateway/src/server.js",
     "start:all": "bash ../scripts/start-all.sh"
   },
