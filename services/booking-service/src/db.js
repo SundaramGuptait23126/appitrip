@@ -1,88 +1,17 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import pg from 'pg';
-
-const { Pool } = pg;
+import { createPostgresPool } from '../../shared/postgresPool.js';
 
 const SERVICE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DEFAULT_CA_PATH = path.join(SERVICE_DIR, 'certs', 'ca.pem');
 
 let pool;
 let schemaReady = false;
 let schemaPromise = null;
 
-function resolveCaCertificate() {
-  const inlineCa = process.env.POSTGRES_CA_CERT;
-  if (inlineCa && inlineCa.trim()) {
-    return inlineCa.replace(/\\n/g, '\n');
-  }
-
-  const configuredPath = process.env.POSTGRES_CA_PATH
-    ? path.resolve(SERVICE_DIR, process.env.POSTGRES_CA_PATH)
-    : DEFAULT_CA_PATH;
-
-  if (fs.existsSync(configuredPath)) {
-    return fs.readFileSync(configuredPath, 'utf8');
-  }
-  return null;
-}
-
-function buildPostgresConfig() {
-  const rawUrl = process.env.POSTGRES_URL;
-  if (!rawUrl) {
-    throw new Error('POSTGRES_URL is not configured');
-  }
-
-  const parsed = new URL(rawUrl);
-  const sslMode = (parsed.searchParams.get('sslmode') || '').toLowerCase();
-
-  // Strip ssl query params so pg-connection-string does not override our explicit ssl block
-  parsed.searchParams.delete('sslmode');
-  parsed.searchParams.delete('sslrootcert');
-  parsed.searchParams.delete('sslcert');
-  parsed.searchParams.delete('sslkey');
-
-  const ca = resolveCaCertificate();
-  let ssl;
-  let tlsModeLabel = 'disabled';
-
-  if (ca) {
-    ssl = { rejectUnauthorized: true, ca };
-    tlsModeLabel = 'TLS (Aiven CA verified)';
-  } else if (sslMode === 'disable') {
-    ssl = false;
-  } else {
-    const strict = process.env.PG_SSL_REJECT_UNAUTHORIZED === 'true';
-    ssl = { rejectUnauthorized: strict };
-    tlsModeLabel = strict ? 'TLS (strict CA)' : 'TLS (encrypted channel)';
-  }
-
-  const maxConnections = Math.min(20, Math.max(1, Number(process.env.PG_POOL_MAX) || 20));
-  return {
-    tlsModeLabel,
-    poolConfig: {
-      connectionString: parsed.toString(),
-      ssl,
-      max: maxConnections,
-      idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 10_000,
-      keepAlive: true,
-      keepAliveInitialDelayMillis: 10_000,
-      allowExitOnIdle: false
-    }
-  };
-}
-
 /** Return singleton PostgreSQL connection pool for booking-service. */
 export function getPool() {
   if (!pool) {
-    const { poolConfig, tlsModeLabel } = buildPostgresConfig();
-    pool = new Pool(poolConfig);
-    pool.on('error', (err) => {
-      console.error('[booking-service] PostgreSQL pool error:', err.message);
-    });
-    console.log(`[booking-service] PostgreSQL pool initialized (${tlsModeLabel}, max=${poolConfig.max})`);
+    pool = createPostgresPool(SERVICE_DIR, 'booking-service');
   }
   return pool;
 }
