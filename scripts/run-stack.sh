@@ -14,6 +14,7 @@ for env_file in \
   "$ROOT_DIR/services/product-service/.env" \
   "$ROOT_DIR/services/hotel-service/.env" \
   "$ROOT_DIR/services/booking-service/.env" \
+  "$ROOT_DIR/services/review-service/.env" \
   "$ROOT_DIR/services/api-gateway/.env" \
   "$ROOT_DIR/frontend/.env"; do
   if [[ ! -f "$env_file" ]]; then
@@ -22,7 +23,7 @@ for env_file in \
   fi
 done
 
-for port in 4000 4001 4002 4003 4004; do
+for port in 4000 4001 4002 4003 4004 4005; do
   if ss -ltn 2>/dev/null | grep -q ":${port} "; then
     echo "[ERROR] Port $port is already in use by an old run."
     echo "Run: pkill -f 'laptop-microservices/(services|frontend)' && npm start"
@@ -34,8 +35,8 @@ cleanup() {
   trap - INT TERM EXIT
   echo ""
   echo "=== Stopping All Services (Node + Nginx + Tailscale + MySQL) ==="
-  kill "${VITE_PID:-}" "${AUTH_PID:-}" "${PROD_PID:-}" "${HOTEL_PID:-}" "${BOOKING_PID:-}" "${GW_PID:-}" 2>/dev/null || true
-  wait "${VITE_PID:-}" "${AUTH_PID:-}" "${PROD_PID:-}" "${HOTEL_PID:-}" "${BOOKING_PID:-}" "${GW_PID:-}" 2>/dev/null || true
+  kill "${VITE_PID:-}" "${AUTH_PID:-}" "${PROD_PID:-}" "${HOTEL_PID:-}" "${BOOKING_PID:-}" "${REVIEW_PID:-}" "${GW_PID:-}" 2>/dev/null || true
+  wait "${VITE_PID:-}" "${AUTH_PID:-}" "${PROD_PID:-}" "${HOTEL_PID:-}" "${BOOKING_PID:-}" "${REVIEW_PID:-}" "${GW_PID:-}" 2>/dev/null || true
 
   if sudo systemctl stop nginx tailscaled mysql; then
     echo "[OK] Stopped nginx, tailscaled, and mysql. Nothing is running in background."
@@ -61,7 +62,7 @@ if ! tailscale funnel status 2>/dev/null | grep -q "127.0.0.1:8080"; then
   sudo tailscale funnel --bg 8080 >/dev/null 2>&1 || true
 fi
 
-echo "=== 2. Starting Node Microservices (Auth, Product, Hotel, Booking, API Gateway) ==="
+echo "=== 2. Starting Node Microservices (Auth, Product, Hotel, Booking, Review, API Gateway) ==="
 node "$ROOT_DIR/services/auth-service/src/server.js" &
 AUTH_PID=$!
 
@@ -73,6 +74,9 @@ HOTEL_PID=$!
 
 node "$ROOT_DIR/services/booking-service/src/server.js" &
 BOOKING_PID=$!
+
+node "$ROOT_DIR/services/review-service/src/server.js" &
+REVIEW_PID=$!
 
 node "$ROOT_DIR/services/api-gateway/src/server.js" &
 GW_PID=$!
@@ -117,5 +121,5 @@ if [[ "$MODE" == "dev" ]]; then
 else
   echo "=== All Backend + Tailscale Funnel Services Live ==="
   echo "Vercel frontend can connect now. Press Ctrl+C to shut down the entire stack."
-  wait "$AUTH_PID" "$PROD_PID" "$HOTEL_PID" "$BOOKING_PID" "$GW_PID"
+  wait "$AUTH_PID" "$PROD_PID" "$HOTEL_PID" "$BOOKING_PID" "$REVIEW_PID" "$GW_PID"
 fi
