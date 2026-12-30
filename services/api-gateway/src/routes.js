@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireJwt } from './jwtMiddleware.js';
+import { optionalJwt, requireJwt } from './jwtMiddleware.js';
 import { forwardToService } from './proxy.js';
 
 const router = Router();
@@ -8,6 +8,7 @@ const authUrl = () => process.env.AUTH_SERVICE_URL;
 const productUrl = () => process.env.PRODUCT_SERVICE_URL;
 const hotelUrl = () => process.env.HOTEL_SERVICE_URL || 'http://127.0.0.1:4003';
 const bookingUrl = () => process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:4004';
+const reviewUrl = () => process.env.REVIEW_SERVICE_URL || 'http://127.0.0.1:4005';
 
 const PARTNER_URLS = {
   trains: () => process.env.PARTNER_TRAINS_URL || 'https://www.irctc.co.in/nget/train-search'
@@ -33,7 +34,7 @@ router.post('/auth/logout', (req, res) => forwardToService(authUrl(), '/auth/log
 // Protected Auth REST route
 router.get('/auth/me', requireJwt, (req, res) => forwardToService(authUrl(), '/auth/me', req, res));
 
-const ALLOWED_LIST_PARAMS = ['page', 'limit', 'search', 'price'];
+const ALLOWED_LIST_PARAMS = ['page', 'limit', 'search', 'price', 'rating'];
 
 function forwardListWithQuery(baseUrl, path, req, res) {
   const params = new URLSearchParams();
@@ -81,6 +82,18 @@ router.delete('/hotels/:id', requireJwt, (req, res) =>
 // Protected Bookings Microservice REST routes (JWT required)
 router.get('/bookings', requireJwt, (req, res) => forwardListWithQuery(bookingUrl(), '/bookings', req, res));
 router.post('/bookings', requireJwt, (req, res) => forwardToService(bookingUrl(), '/bookings', req, res));
+
+// Hotel Reviews & Ratings Microservice REST routes (Auth-linked + Cipher Suite)
+router.get('/reviews/hotel/:hotelId', optionalJwt, (req, res) =>
+  forwardListWithQuery(reviewUrl(), `/reviews/hotel/${encodeURIComponent(req.params.hotelId)}`, req, res)
+);
+router.get('/reviews/my', requireJwt, (req, res) =>
+  forwardListWithQuery(reviewUrl(), '/reviews/my', req, res)
+);
+router.post('/reviews', requireJwt, (req, res) => forwardToService(reviewUrl(), '/reviews', req, res));
+router.delete('/reviews/:id', requireJwt, (req, res) =>
+  forwardToService(reviewUrl(), `/reviews/${encodeURIComponent(req.params.id)}`, req, res)
+);
 
 router.use((_req, res) => {
   return res.sendEncrypted(404, { error: 'Gateway route not found' });
