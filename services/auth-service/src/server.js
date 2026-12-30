@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import { requireEnv } from '../../shared/env.js';
 import { configureHttpTimeouts } from '../../shared/httpTuning.js';
 import { requireInternalSecret } from '../../shared/internalAuth.js';
+import { KAFKA_TOPICS, startKafkaConsumer, warmKafkaProducer } from '../../shared/kafkaClient.js';
 import { ensureAuthSchema } from './db.js';
 import { warmUpOtpService } from './otpService.js';
 import authRoutes from './routes.js';
@@ -37,6 +38,17 @@ async function start() {
   const server = app.listen(port, host, () => {
     console.log(`[auth-service] listening on http://${host}:${port}`);
     warmUpOtpService();
+    warmKafkaProducer('auth-service');
+    startKafkaConsumer({
+      clientId: 'auth-service',
+      groupId: 'cg-auth-security',
+      topics: KAFKA_TOPICS.AUTH,
+      onEvent: async (event) => {
+        console.log(`[auth-audit] ${event.eventType} (${event.eventId})`);
+      }
+    }).catch((err) => {
+      console.warn('[auth-service] Kafka audit consumer skipped:', err.message);
+    });
   });
   configureHttpTimeouts(server);
 }
