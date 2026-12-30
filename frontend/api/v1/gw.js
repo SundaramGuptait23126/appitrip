@@ -179,7 +179,7 @@ function validateSlug(slug) {
 function sanitizeListQuery(payload) {
   if (!payload || typeof payload !== 'object') return undefined;
   const query = {};
-  for (const key of ['page', 'limit', 'search', 'price']) {
+  for (const key of ['page', 'limit', 'search', 'price', 'rating']) {
     const val = payload[key];
     if (val !== undefined && val !== null && String(val).trim() !== '') {
       query[key] = String(val).trim().slice(0, 120);
@@ -208,6 +208,15 @@ const OP_ROUTES = {
   H5: { method: 'DELETE', path: (p) => `/gw/hotels/${validateId(p?.id)}`, requiresAuth: true },
   B1: { method: 'POST', path: () => '/gw/bookings', requiresAuth: true },
   B2: { method: 'GET', path: () => '/gw/bookings', requiresAuth: true, extractQuery: sanitizeListQuery },
+  R1: {
+    method: 'GET',
+    path: (p) => `/gw/reviews/hotel/${validateId(p?.hotel_id)}`,
+    requiresAuth: false,
+    extractQuery: sanitizeListQuery
+  },
+  R2: { method: 'POST', path: () => '/gw/reviews', requiresAuth: true },
+  R3: { method: 'DELETE', path: (p) => `/gw/reviews/${validateId(p?.id)}`, requiresAuth: true },
+  R4: { method: 'GET', path: () => '/gw/reviews/my', requiresAuth: true, extractQuery: sanitizeListQuery },
   L1: { method: 'GET', path: (p) => `/gw/partners/${validateSlug(p?.slug)}`, requiresAuth: false }
 };
 
