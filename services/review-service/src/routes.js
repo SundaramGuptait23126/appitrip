@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { KAFKA_TOPICS, publishKafkaEvent } from '../../shared/kafkaClient.js';
 import { buildPaginationMeta, parsePagination } from '../../shared/pagination.js';
 import {
   bumpCacheVersion,
@@ -247,6 +248,34 @@ router.get('/my', async (req, res) => {
   }
 });
 
+async function publishReviewSummaryEvent({ pool, hotelId, eventType, reviewId, userId }) {
+  try {
+    const { rows } = await pool.query(
+      `SELECT COUNT(*)::int AS review_count,
+              COALESCE(ROUND(AVG(rating)::numeric, 2), 0)::float AS avg_rating
+       FROM hotel_reviews
+       WHERE hotel_id = $1`,
+      [hotelId]
+    );
+    const stats = rows[0] || { review_count: 0, avg_rating: 0 };
+    await publishKafkaEvent({
+      clientId: 'review-service',
+      topic: KAFKA_TOPICS.REVIEW,
+      key: String(hotelId),
+      eventType,
+      data: {
+        hotelId,
+        reviewId,
+        userId,
+        avgRating: Number(stats.avg_rating || 0),
+        reviewCount: Number(stats.review_count || 0)
+      }
+    });
+  } catch (err) {
+    console.warn('[review-service] Kafka review event skipped:', err.message);
+  }
+}
+
 router.post('/', async (req, res) => {
   try {
     const { userId, userEmail } = getAuthContext(req);
@@ -286,7 +315,16 @@ router.post('/', async (req, res) => {
       bumpCacheVersion(`reviews:u${userId}`)
     ]);
 
-    return res.status(201).json({ review: formatReviewRow(rows[0]) });
+    const review = formatReviewRow(rows[0]);
+    publishReviewSummaryEvent({
+      pool,
+      hotelId,
+      eventType: 'REVIEW_UPSERTED',
+      reviewId: review.id,
+      userId
+    });
+
+    return res.status(201).json({ review });
   } catch (err) {
     console.error('[review-service] submit review error:', err.message);
     return res.status(500).json({ error: 'Failed to save review' });
@@ -321,6 +359,14 @@ router.delete('/:id', async (req, res) => {
       bumpCacheVersion(`reviews:h${hotelId}`),
       bumpCacheVersion(`reviews:u${userId}`)
     ]);
+
+    publishReviewSummaryEvent({
+      pool,
+      hotelId,
+      eventType: 'REVIEW_DELETED',
+      reviewId,
+      userId
+    });
 
     return res.json({ deletedId: reviewId, hotelId });
   } catch (err) {
