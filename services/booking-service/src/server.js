@@ -8,6 +8,7 @@ import { configureHttpTimeouts } from '../../shared/httpTuning.js';
 import { requireInternalSecret } from '../../shared/internalAuth.js';
 import { warmUpMailService } from './bookingMailer.js';
 import { ensureBookingSchema, isSchemaReady } from './db.js';
+import { startBookingKafkaWorkers } from './outboxWorker.js';
 import bookingRoutes from './routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -41,7 +42,8 @@ configureHttpTimeouts(server);
 
 try {
   await ensureBookingSchema();
-  console.log('[booking-service] PostgreSQL schema ready (bookings)');
+  console.log('[booking-service] PostgreSQL schema ready (bookings & outbox)');
+  startBookingKafkaWorkers();
 } catch (err) {
   console.warn(
     `[booking-service] PostgreSQL not ready at boot (${err.message}); ensure Aiven PostgreSQL is Running. Retrying on demand.`
