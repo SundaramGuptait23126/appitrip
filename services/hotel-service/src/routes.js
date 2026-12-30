@@ -1,16 +1,147 @@
 import { Router } from 'express';
 import { uploadHotelMediaToCdn } from '../../shared/cloudinaryCdn.js';
+import { buildPaginationMeta, parsePagination } from '../../shared/pagination.js';
 import {
+  bumpCacheVersion,
   delEncryptedCache,
   getEncryptedCache,
-  setEncryptedCache
+  getVersionedEncryptedCache,
+  setEncryptedCache,
+  setVersionedEncryptedCache
 } from '../../shared/redisCipher.js';
 import { getPool } from './db.js';
 
 const router = Router();
 
+const LIST_CACHE_TTL_SECONDS = 300;
+const DETAIL_CACHE_TTL_SECONDS = 300;
+
+const FT_STOPWORDS = new Set([
+  'about', 'are', 'com', 'for', 'from', 'how', 'that', 'the',
+  'this', 'was', 'what', 'when', 'where', 'who', 'will', 'with', 'und', 'www'
+]);
+
+const LIST_COLUMNS = `
+  id,
+  name,
+  address,
+  LEFT(IFNULL(description, ''), 140) AS description,
+  hotel_photo,
+  price,
+  checkin_time,
+  checkout_time,
+  stock,
+  CASE WHEN JSON_VALID(room_photos) THEN JSON_LENGTH(room_photos) ELSE 0 END AS room_photo_count
+`.trim();
+
 const SELECT_COLUMNS =
   'id, name, address, description, hotel_photo, room_photos, price, checkin_time, checkout_time, stock, created_by, created_at, updated_at';
+
+function toCardThumbUrl(url) {
+  if (typeof url !== 'string') return url;
+  if (url.includes('/image/upload/f_auto,q_auto/')) {
+    return url.replace('/image/upload/f_auto,q_auto/', '/image/upload/w_720,c_limit,f_auto,q_auto/');
+  }
+  return url;
+}
+
+function formatHotelListRow(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    address: row.address,
+    description: row.description || '',
+    hotel_photo: toCardThumbUrl(row.hotel_photo),
+    price: Number(row.price),
+    checkin_time: row.checkin_time,
+    checkout_time: row.checkout_time,
+    stock: Number(row.stock),
+    room_photo_count: Number(row.room_photo_count || 0)
+  };
+}
+
+function normalizePriceBucket(raw) {
+  const bucket = String(raw || 'all').trim().toLowerCase();
+  if (bucket === 'budget' || bucket === 'mid' || bucket === 'luxury') return bucket;
+  return 'all';
+}
+
+function buildHotelWhereClause(searchRaw, priceBucket) {
+  const conditions = [];
+  const params = [];
+
+  if (priceBucket === 'budget') {
+    conditions.push('price <= 2500');
+  } else if (priceBucket === 'mid') {
+    conditions.push('price > 2500 AND price <= 6000');
+  } else if (priceBucket === 'luxury') {
+    conditions.push('price > 6000');
+  }
+
+  const searchTerm = String(searchRaw || '').trim().split(',')[0].trim();
+  const normalizedTerm = searchTerm.toLowerCase() === 'all' ? '' : searchTerm;
+
+  if (normalizedTerm) {
+    const words = normalizedTerm.toLowerCase().match(/[a-z0-9]{1,30}/g) || [];
+    const ftTokens = words.filter((w) => w.length >= 3 && !FT_STOPWORDS.has(w));
+    if (ftTokens.length > 0) {
+      conditions.push('MATCH(name, address, description) AGAINST(? IN BOOLEAN MODE)');
+      params.push(ftTokens.map((t) => `+${t}*`).join(' '));
+    } else {
+      const likeTerm = `%${normalizedTerm.slice(0, 80)}%`;
+      conditions.push('(name LIKE ? OR address LIKE ?)');
+      params.push(likeTerm, likeTerm);
+    }
+  }
+
+  return {
+    whereClause: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '',
+    params,
+    searchKey: normalizedTerm ? normalizedTerm.toLowerCase() : 'all'
+  };
+}
+
+/** Query paginated lean hotel cards using MySQL indexes, parallel Promise.all, and encrypted Redis cache. */
+export async function fetchPaginatedHotels({ page = 1, limit = 12, search = '', price = 'all' } = {}) {
+  const cleanPrice = normalizePriceBucket(price);
+  const { whereClause, params, searchKey } = buildHotelWhereClause(search, cleanPrice);
+  const offset = (page - 1) * limit;
+
+  const logicalKey = `p${page}:l${limit}:s${searchKey}:pr${cleanPrice}`;
+  const cached = await getVersionedEncryptedCache('hotels', logicalKey, LIST_CACHE_TTL_SECONDS);
+  if (cached.hit && cached.data && Array.isArray(cached.data.hotels)) {
+    return cached.data;
+  }
+
+  const pool = getPool();
+  const [dataResult, countResult] = await Promise.all([
+    pool.query(
+      `SELECT ${LIST_COLUMNS} FROM hotels ${whereClause} ORDER BY id DESC LIMIT ? OFFSET ?`,
+      [...params, limit, offset]
+    ),
+    pool.query(`SELECT COUNT(*) AS total FROM hotels ${whereClause}`, params)
+  ]);
+
+  const [rows] = dataResult;
+  const total = Number(countResult[0]?.[0]?.total || 0);
+  const payload = {
+    hotels: rows.map(formatHotelListRow),
+    pagination: buildPaginationMeta(page, limit, total)
+  };
+  setVersionedEncryptedCache('hotels', logicalKey, payload, LIST_CACHE_TTL_SECONDS, cached.version).catch(
+    () => {}
+  );
+  return payload;
+}
+
+/** Pre-warm default hotel catalog page into encrypted Redis/Valkey at startup. */
+export async function warmHotelListCache() {
+  try {
+    await fetchPaginatedHotels({ page: 1, limit: 12, search: '', price: 'all' });
+  } catch (err) {
+    console.warn('[hotel-service] initial cache warm skipped:', err.message);
+  }
+}
 
 function getUserContext(req) {
   const userId = Number(req.get('x-user-id'));
@@ -115,18 +246,16 @@ function parseHotelPayload(body) {
   };
 }
 
-router.get('/', async (_req, res) => {
+router.get('/', async (req, res) => {
   try {
-    const cached = await getEncryptedCache('hotels:all', 60);
-    if (cached) {
-      return res.json({ hotels: cached.map(formatHotelRow) });
-    }
-
-    const pool = getPool();
-    const [rows] = await pool.execute(`SELECT ${SELECT_COLUMNS} FROM hotels ORDER BY id DESC`);
-    const formatted = rows.map(formatHotelRow);
-    await setEncryptedCache('hotels:all', formatted, 60);
-    return res.json({ hotels: formatted });
+    const { page, limit } = parsePagination(req.query, { defaultLimit: 12, maxLimit: 50 });
+    const payload = await fetchPaginatedHotels({
+      page,
+      limit,
+      search: req.query?.search,
+      price: req.query?.price
+    });
+    return res.json(payload);
   } catch (err) {
     console.error('[hotel-service] list error:', err);
     return res.status(500).json({ error: 'Failed to load hotels' });
@@ -140,7 +269,7 @@ router.get('/:id', async (req, res) => {
       return res.status(400).json({ error: 'Invalid hotel ID' });
     }
     const cacheKey = `hotels:item:${hotelId}`;
-    const cached = await getEncryptedCache(cacheKey, 60);
+    const cached = await getEncryptedCache(cacheKey, DETAIL_CACHE_TTL_SECONDS);
     if (cached) {
       return res.json({ hotel: formatHotelRow(cached) });
     }
@@ -154,7 +283,7 @@ router.get('/:id', async (req, res) => {
       return res.status(404).json({ error: 'Hotel not found' });
     }
     const formatted = formatHotelRow(rows[0]);
-    await setEncryptedCache(cacheKey, formatted, 60);
+    await setEncryptedCache(cacheKey, formatted, DETAIL_CACHE_TTL_SECONDS);
     return res.json({ hotel: formatted });
   } catch (err) {
     console.error('[hotel-service] get error:', err);
@@ -201,7 +330,7 @@ router.post('/', async (req, res) => {
       `SELECT ${SELECT_COLUMNS} FROM hotels WHERE id = ? LIMIT 1`,
       [result.insertId]
     );
-    await delEncryptedCache('hotels:all');
+    await bumpCacheVersion('hotels');
     return res.status(201).json({ hotel: formatHotelRow(rows[0]) });
   } catch (err) {
     console.error('[hotel-service] create error:', err);
@@ -255,7 +384,10 @@ router.put('/:id', async (req, res) => {
       `SELECT ${SELECT_COLUMNS} FROM hotels WHERE id = ? LIMIT 1`,
       [hotelId]
     );
-    await delEncryptedCache('hotels:all', `hotels:item:${hotelId}`);
+    await Promise.all([
+      bumpCacheVersion('hotels'),
+      delEncryptedCache(`hotels:item:${hotelId}`)
+    ]);
     return res.json({ hotel: formatHotelRow(rows[0]) });
   } catch (err) {
     console.error('[hotel-service] update error:', err);
@@ -282,7 +414,10 @@ router.delete('/:id', async (req, res) => {
     }
 
     await pool.execute('DELETE FROM hotels WHERE id = ?', [hotelId]);
-    await delEncryptedCache('hotels:all', `hotels:item:${hotelId}`);
+    await Promise.all([
+      bumpCacheVersion('hotels'),
+      delEncryptedCache(`hotels:item:${hotelId}`)
+    ]);
     return res.json({ deletedId: hotelId });
   } catch (err) {
     console.error('[hotel-service] delete error:', err);
