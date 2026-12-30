@@ -1,7 +1,5 @@
 import dotenv from 'dotenv';
-import { isCloudinaryConfigured, uploadImageToCdn } from '../../shared/cloudinaryCdn.js';
-import { clearCacheWhenReady } from '../../shared/redisCipher.js';
-import { ensureHotelSchema, getPool } from './db.js';
+import { seedHotels } from './seedRunner.js';
 
 dotenv.config({ path: new URL('../.env', import.meta.url) });
 
@@ -277,98 +275,12 @@ function pickRoomPhotos(idx) {
 }
 
 async function run() {
-  await ensureHotelSchema();
-  const db = getPool();
-
-  let adminId = 1;
-  try {
-    const [admins] = await db.execute("SELECT id FROM auth_db.users WHERE role = 'admin' ORDER BY id ASC LIMIT 1");
-    if (admins.length > 0) adminId = admins[0].id;
-  } catch {
-    adminId = 1;
-  }
-
-  const useCdn = isCloudinaryConfigured();
-  const cdnUrlCache = new Map();
-  const fallbackPool = { covers: [], rooms: [] };
-  let cdnUploadedCount = 0;
-
-  async function mirrorToCdn(url, folder, kind, idx) {
-    if (!useCdn || !url) return url;
-    const cacheKey = `${folder}:${url}`;
-    if (cdnUrlCache.has(cacheKey)) return cdnUrlCache.get(cacheKey);
-    try {
-      const cdnUrl = await uploadImageToCdn(url, folder);
-      cdnUrlCache.set(cacheKey, cdnUrl);
-      fallbackPool[kind].push(cdnUrl);
-      cdnUploadedCount += 1;
-      return cdnUrl;
-    } catch (err) {
-      console.warn(`[seed-goa] skipped broken/throttled source (${url.slice(0, 48)}): ${err.message}`);
-      const pool = fallbackPool[kind];
-      return pool.length > 0 ? pool[idx % pool.length] : url;
-    }
-  }
-
-  let inserted = 0;
-  let updated = 0;
-
-  for (let i = 0; i < HOTELS_DATA.length; i += 1) {
-    const h = HOTELS_DATA[i];
-    const coverSource = COVER_POOL[i % COVER_POOL.length];
-    const roomSources = pickRoomPhotos(i);
-
-    const hotelPhoto = await mirrorToCdn(coverSource, 'appitrip/hotels/covers', 'covers', i);
-    const roomPhotos = await Promise.all(
-      roomSources.map((img, rIdx) => mirrorToCdn(img, 'appitrip/hotels/rooms', 'rooms', i + rIdx))
-    );
-
-    const [existing] = await db.execute('SELECT id FROM hotels WHERE name = ? LIMIT 1', [h.name]);
-    if (existing.length === 0) {
-      await db.execute(
-        `INSERT INTO hotels
-          (name, address, description, hotel_photo, room_photos, price, checkin_time, checkout_time, stock, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          h.name,
-          h.address,
-          h.description,
-          hotelPhoto,
-          JSON.stringify(roomPhotos),
-          h.price,
-          h.checkin_time,
-          h.checkout_time,
-          h.stock,
-          adminId
-        ]
-      );
-      inserted += 1;
-    } else {
-      await db.execute(
-        `UPDATE hotels
-         SET address = ?, description = ?, hotel_photo = ?, room_photos = ?, price = ?, checkin_time = ?, checkout_time = ?, stock = ?
-         WHERE id = ?`,
-        [
-          h.address,
-          h.description,
-          hotelPhoto,
-          JSON.stringify(roomPhotos),
-          h.price,
-          h.checkin_time,
-          h.checkout_time,
-          h.stock,
-          existing[0].id
-        ]
-      );
-      updated += 1;
-    }
-  }
-
-  await clearCacheWhenReady('hotels:all');
-  console.log(
-    `[seed-goa] Done! Inserted ${inserted}, updated ${updated} hotels (${cdnUploadedCount} unique images uploaded to Cloudinary CDN).`
-  );
-  await db.end();
+  const prepared = HOTELS_DATA.map((hotel, idx) => ({
+    ...hotel,
+    cover_photo: COVER_POOL[idx % COVER_POOL.length],
+    room_photos: pickRoomPhotos(idx)
+  }));
+  await seedHotels({ hotels: prepared, tag: 'seed-goa' });
   process.exit(0);
 }
 
