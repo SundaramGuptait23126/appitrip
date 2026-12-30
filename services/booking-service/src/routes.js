@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { buildPaginationMeta, parsePagination } from '../../shared/pagination.js';
+import { isKafkaConfigured, KAFKA_TOPICS } from '../../shared/kafkaClient.js';
 import {
   bumpCacheVersion,
   delEncryptedCache,
@@ -9,6 +10,7 @@ import {
 } from '../../shared/redisCipher.js';
 import { dispatchBookingConfirmation } from './bookingMailer.js';
 import { ensureBookingSchema, getPool } from './db.js';
+import { flushPendingOutbox } from './outboxWorker.js';
 
 const router = Router();
 
@@ -220,53 +222,90 @@ router.post('/', async (req, res) => {
     const bookingRef = `AT-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
     const pool = getPool();
-    const { rows } = await pool.query(
-      `INSERT INTO bookings
-        (booking_ref, hotel_id, user_id, hotel_name, hotel_address, hotel_photo,
-         checkin_time, checkout_time, room_type, check_in, check_out, nights,
-         rooms, adults, guest_title, guest_first_name, guest_last_name,
-         guest_email, guest_phone, coupon_code, trip_secure, payment_mode,
-         total_amount, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-               $15, $16, $17, $18, $19, $20, $21, $22, $23, 'confirmed')
-       RETURNING *`,
-      [
-        bookingRef,
-        input.hotelId,
-        userId,
-        String(hotel.name || '').slice(0, 150),
-        String(hotel.address || '').slice(0, 255),
-        hotel.hotel_photo ? String(hotel.hotel_photo) : null,
-        String(hotel.checkin_time || '14:00').slice(0, 20),
-        String(hotel.checkout_time || '11:00').slice(0, 20),
-        input.roomType,
-        input.checkIn,
-        input.checkOut,
-        nights,
-        input.numRooms,
-        input.numAdults,
-        input.guestTitle,
-        input.guestFirstName,
-        input.guestLastName,
-        input.guestEmail,
-        input.guestPhone,
-        input.cleanCoupon || null,
-        input.tripSecure,
-        input.paymentMode,
-        totalAmount
-      ]
-    );
+    const client = await pool.connect();
+    let insertedRow;
+    const eventId = crypto.randomUUID();
+    const accountEmail = req.get('x-user-email') || '';
+    const useKafka = isKafkaConfigured();
 
-    const booking = formatBookingRow(rows[0]);
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query(
+        `INSERT INTO bookings
+          (booking_ref, hotel_id, user_id, hotel_name, hotel_address, hotel_photo,
+           checkin_time, checkout_time, room_type, check_in, check_out, nights,
+           rooms, adults, guest_title, guest_first_name, guest_last_name,
+           guest_email, guest_phone, coupon_code, trip_secure, payment_mode,
+           total_amount, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                 $15, $16, $17, $18, $19, $20, $21, $22, $23, 'confirmed')
+         RETURNING *`,
+        [
+          bookingRef,
+          input.hotelId,
+          userId,
+          String(hotel.name || '').slice(0, 150),
+          String(hotel.address || '').slice(0, 255),
+          hotel.hotel_photo ? String(hotel.hotel_photo) : null,
+          String(hotel.checkin_time || '14:00').slice(0, 20),
+          String(hotel.checkout_time || '11:00').slice(0, 20),
+          input.roomType,
+          input.checkIn,
+          input.checkOut,
+          nights,
+          input.numRooms,
+          input.numAdults,
+          input.guestTitle,
+          input.guestFirstName,
+          input.guestLastName,
+          input.guestEmail,
+          input.guestPhone,
+          input.cleanCoupon || null,
+          input.tripSecure,
+          input.paymentMode,
+          totalAmount
+        ]
+      );
+      insertedRow = rows[0];
+
+      if (useKafka) {
+        await client.query(
+          `INSERT INTO booking_outbox
+            (event_id, topic, partition_key, event_type, payload_json)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [
+            eventId,
+            KAFKA_TOPICS.BOOKING,
+            String(input.hotelId),
+            'BOOKING_CONFIRMED',
+            JSON.stringify({ booking: formatBookingRow(insertedRow), accountEmail })
+          ]
+        );
+      }
+
+      await client.query('COMMIT');
+    } catch (txErr) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw txErr;
+    } finally {
+      client.release();
+    }
+
+    const booking = formatBookingRow(insertedRow);
     await Promise.all([
       bumpCacheVersion(`bookings:${userId}`),
       delEncryptedCache(`bookings:user:${userId}`)
     ]);
 
-    // Dispatch voucher email asynchronously after PostgreSQL commit so checkout stays fast
-    dispatchBookingConfirmation(booking, req.get('x-user-email')).catch((mailErr) => {
-      console.warn('[booking-service] confirmation email skipped:', mailErr.message);
-    });
+    if (useKafka) {
+      flushPendingOutbox().catch((outboxErr) => {
+        console.warn('[booking-service] outbox flush deferred:', outboxErr.message);
+      });
+    } else {
+      dispatchBookingConfirmation(booking, accountEmail).catch((mailErr) => {
+        console.warn('[booking-service] confirmation email skipped:', mailErr.message);
+      });
+    }
 
     return res.status(201).json({ booking });
   } catch (err) {
