@@ -1,5 +1,5 @@
 import { isCloudinaryConfigured, uploadImageToCdn } from '../../shared/cloudinaryCdn.js';
-import { clearCacheWhenReady } from '../../shared/redisCipher.js';
+import { bumpCacheVersionWhenReady } from '../../shared/redisCipher.js';
 import { ensureHotelSchema, getPool } from './db.js';
 
 /** Resolve primary admin user id for seeded hotel ownership. */
@@ -99,7 +99,7 @@ export async function seedHotels({ hotels, tag = 'seed-hotels' }) {
     }
   }
 
-  await clearCacheWhenReady('hotels:all');
+  await bumpCacheVersionWhenReady('hotels');
   console.log(
     `[${tag}] Done! Inserted ${inserted}, updated ${updated} hotels (${cdnUploadedCount} unique images uploaded to Cloudinary CDN).`
   );
