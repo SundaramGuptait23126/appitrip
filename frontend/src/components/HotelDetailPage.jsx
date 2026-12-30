@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { formatDateDisplay, formatTime12h } from '../lib/formatters.js';
+import { HotelReviewsSection } from './HotelReviewsSection.jsx';
 
 export function HotelDetailPage({
   hotel,
+  user,
   checkIn,
   checkOut,
   rooms,
@@ -12,10 +14,13 @@ export function HotelDetailPage({
   onUpdateDates,
   onToggleWishlist,
   onOpenGallery,
-  onBookThisNow
+  onBookThisNow,
+  onRequireLogin,
+  onNotify
 }) {
   const [expandedAbout, setExpandedAbout] = useState(false);
   const [roomTier, setRoomTier] = useState('deluxe');
+  const [reviewSummary, setReviewSummary] = useState(null);
 
   if (!hotel) return null;
 
@@ -253,16 +258,39 @@ export function HotelDetailPage({
               </div>
 
               <div className="rating-summary-card">
-                <div className="rating-score-badge">4.3</div>
+                <div className="rating-score-badge">
+                  {reviewSummary && reviewSummary.totalReviews > 0
+                    ? reviewSummary.avgRating.toFixed(1)
+                    : 'New'}
+                </div>
                 <div>
-                  <strong className="rating-word">Very Good</strong>
-                  <span className="rating-count"> (1025 ratings)</span>
+                  <strong className="rating-word">
+                    {reviewSummary && reviewSummary.totalReviews > 0
+                      ? reviewSummary.avgRating >= 4.5
+                        ? 'Excellent'
+                        : reviewSummary.avgRating >= 3.5
+                          ? 'Very Good'
+                          : 'Rated'
+                      : 'Guest Ratings'}
+                  </strong>
+                  <span className="rating-count">
+                    {' '}
+                    ({reviewSummary?.totalReviews || 0} review{reviewSummary?.totalReviews === 1 ? '' : 's'})
+                  </span>
                 </div>
                 <span className="all-reviews-link">Verified Stays</span>
               </div>
             </aside>
           </div>
         </section>
+
+        <HotelReviewsSection
+          hotelId={hotel.id}
+          user={user}
+          onRequireLogin={onRequireLogin}
+          onNotify={onNotify}
+          onSummaryChange={setReviewSummary}
+        />
       </div>
     </div>
   );
