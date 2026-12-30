@@ -33,8 +33,23 @@ router.post('/auth/logout', (req, res) => forwardToService(authUrl(), '/auth/log
 // Protected Auth REST route
 router.get('/auth/me', requireJwt, (req, res) => forwardToService(authUrl(), '/auth/me', req, res));
 
+const ALLOWED_LIST_PARAMS = ['page', 'limit', 'search', 'price'];
+
+function forwardListWithQuery(baseUrl, path, req, res) {
+  const params = new URLSearchParams();
+  const metaQuery = req.cipherMeta?.query && typeof req.cipherMeta.query === 'object' ? req.cipherMeta.query : {};
+  for (const key of ALLOWED_LIST_PARAMS) {
+    const raw = metaQuery[key] ?? req.query?.[key];
+    if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+      params.set(key, String(raw).trim().slice(0, 120));
+    }
+  }
+  const qs = params.toString();
+  return forwardToService(baseUrl, qs ? `${path}?${qs}` : path, req, res);
+}
+
 // Public Travel Catalog REST routes (still encrypted via gateway cipher)
-router.get('/products', (req, res) => forwardToService(productUrl(), '/products', req, res));
+router.get('/products', (req, res) => forwardListWithQuery(productUrl(), '/products', req, res));
 router.get('/products/:id', (req, res) =>
   forwardToService(productUrl(), `/products/${encodeURIComponent(req.params.id)}`, req, res)
 );
@@ -49,7 +64,7 @@ router.delete('/products/:id', requireJwt, (req, res) =>
 );
 
 // Public Hotel Catalog REST routes (encrypted via gateway cipher)
-router.get('/hotels', (req, res) => forwardToService(hotelUrl(), '/hotels', req, res));
+router.get('/hotels', (req, res) => forwardListWithQuery(hotelUrl(), '/hotels', req, res));
 router.get('/hotels/:id', (req, res) =>
   forwardToService(hotelUrl(), `/hotels/${encodeURIComponent(req.params.id)}`, req, res)
 );
@@ -64,7 +79,7 @@ router.delete('/hotels/:id', requireJwt, (req, res) =>
 );
 
 // Protected Bookings Microservice REST routes (JWT required)
-router.get('/bookings', requireJwt, (req, res) => forwardToService(bookingUrl(), '/bookings', req, res));
+router.get('/bookings', requireJwt, (req, res) => forwardListWithQuery(bookingUrl(), '/bookings', req, res));
 router.post('/bookings', requireJwt, (req, res) => forwardToService(bookingUrl(), '/bookings', req, res));
 
 router.use((_req, res) => {
