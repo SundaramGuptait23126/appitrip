@@ -45,26 +45,37 @@ function signParams(params, apiSecret) {
   return crypto.createHash('sha1').update(`${sortedString}${apiSecret}`).digest('hex');
 }
 
-/**
- * Upload a data URL or remote image URL to Cloudinary via signed HTTPS REST API.
- * Credentials remain strictly on backend services.
- */
-export async function uploadImageToCdn(source, folder = 'appitrip/hotels') {
-  if (!source) return null;
-
-  const config = getCloudinaryConfig();
-  if (!config) return source;
-
-  const trimmed = String(source).trim();
-  if (trimmed.startsWith(`https://res.cloudinary.com/${config.cloudName}/`)) {
-    return trimmed;
+function isRateLimitedHost(remoteUrl) {
+  try {
+    const { hostname } = new URL(remoteUrl);
+    return hostname.endsWith('wikimedia.org') || hostname.endsWith('wikipedia.org');
+  } catch {
+    return false;
   }
+}
 
+async function fetchRemoteAsDataUri(remoteUrl) {
+  const res = await fetch(remoteUrl, {
+    headers: { 'User-Agent': 'AppiTripMediaSync/1.0' },
+    signal: AbortSignal.timeout(25_000)
+  });
+  if (!res.ok) {
+    throw new Error(`Remote image fetch failed (${res.status})`);
+  }
+  const contentType = (res.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+  if (!contentType.startsWith('image/')) {
+    throw new Error(`Remote URL is not an image (${contentType})`);
+  }
+  const bytes = Buffer.from(await res.arrayBuffer());
+  return `data:${contentType};base64,${bytes.toString('base64')}`;
+}
+
+async function postToCloudinary(config, folder, filePayload) {
   const timestamp = Math.floor(Date.now() / 1000);
   const signature = signParams({ folder, timestamp }, config.apiSecret);
 
   const formData = new FormData();
-  formData.append('file', trimmed);
+  formData.append('file', filePayload);
   formData.append('api_key', config.apiKey);
   formData.append('timestamp', String(timestamp));
   formData.append('signature', signature);
@@ -83,6 +94,41 @@ export async function uploadImageToCdn(source, folder = 'appitrip/hotels') {
   }
 
   return optimizeCdnUrl(data.secure_url);
+}
+
+/**
+ * Upload a data URL or remote image URL to Cloudinary via signed HTTPS REST API.
+ * Credentials remain strictly on backend services.
+ */
+export async function uploadImageToCdn(source, folder = 'appitrip/hotels') {
+  if (!source) return null;
+
+  const config = getCloudinaryConfig();
+  if (!config) return source;
+
+  const trimmed = String(source).trim();
+  if (trimmed.startsWith(`https://res.cloudinary.com/${config.cloudName}/`)) {
+    return trimmed;
+  }
+
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    if (isRateLimitedHost(trimmed)) {
+      const dataUri = await fetchRemoteAsDataUri(trimmed);
+      return postToCloudinary(config, folder, dataUri);
+    }
+
+    try {
+      return await postToCloudinary(config, folder, trimmed);
+    } catch (err) {
+      if (!/429|403|error in loading/i.test(err.message)) {
+        throw err;
+      }
+      const dataUri = await fetchRemoteAsDataUri(trimmed);
+      return postToCloudinary(config, folder, dataUri);
+    }
+  }
+
+  return postToCloudinary(config, folder, trimmed);
 }
 
 /** Upload hotel cover and room photos to Cloudinary CDN in parallel (never store raw image blobs in MySQL). */
