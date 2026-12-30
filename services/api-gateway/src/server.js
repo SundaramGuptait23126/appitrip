@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
+import { compressionMiddleware } from '../../shared/compressionMiddleware.js';
 import { requireEnv } from '../../shared/env.js';
 import { configureHttpTimeouts } from '../../shared/httpTuning.js';
 import { gatewayCipherMiddleware } from './cipherMiddleware.js';
@@ -21,6 +22,7 @@ requireEnv([
 const app = express();
 app.set('trust proxy', 1);
 app.use(helmet());
+app.use(compressionMiddleware({ threshold: 512 }));
 app.use(
   rateLimit({
     windowMs: 60 * 1000,
