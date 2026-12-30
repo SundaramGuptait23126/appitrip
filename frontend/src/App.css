@@ -3018,3 +3018,25 @@ button {
   font-size: 0.9rem;
   line-height: 1.5;
 }
+
+.deal-title-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.deal-title-line h4 {
+  margin: 0;
+}
+
+.card-rating-pill {
+  flex-shrink: 0;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 0.74rem;
+  font-weight: 800;
+}
