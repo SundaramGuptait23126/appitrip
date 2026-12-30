@@ -148,5 +148,9 @@ export const gatewayApi = {
   deleteHotel: (id) => invokeOpaque('H5', { id }),
   createBooking: (payload) => invokeOpaque('B1', payload),
   listBookings: (params = {}) => invokeOpaque('B2', params),
+  listHotelReviews: (hotelId, params = {}) => invokeOpaque('R1', { hotel_id: hotelId, ...params }),
+  submitReview: (payload) => invokeOpaque('R2', payload),
+  deleteReview: (id) => invokeOpaque('R3', { id }),
+  listMyReviews: (params = {}) => invokeOpaque('R4', params),
   resolvePartner: (slug) => invokeOpaque('L1', { slug })
 };
