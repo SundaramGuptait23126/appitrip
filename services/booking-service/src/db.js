@@ -59,6 +59,7 @@ export async function ensureBookingSchema() {
       );
       CREATE INDEX IF NOT EXISTS idx_bookings_user ON bookings (user_id, id DESC);
       CREATE INDEX IF NOT EXISTS idx_bookings_hotel_id ON bookings (hotel_id);
+      CREATE INDEX IF NOT EXISTS idx_bookings_user_hotel_status ON bookings (user_id, hotel_id) WHERE status IN ('confirmed', 'completed');
       CREATE INDEX IF NOT EXISTS idx_bookings_created_at ON bookings (created_at DESC);
 
       CREATE TABLE IF NOT EXISTS booking_outbox (
