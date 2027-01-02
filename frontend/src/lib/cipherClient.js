@@ -3,6 +3,9 @@ let sessionPromise = null;
 let sessionExpiresAt = 0;
 const SESSION_TTL_MS = 10 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 115_000;
+const MAX_RESPONSE_AGE_MS = 5 * 60 * 1000;
+const RETRY_DELAY_MS = 250;
+const IDEMPOTENT_READ_OPS = new Set(['A5', 'P1', 'P2', 'H1', 'H2', 'B2', 'R1', 'R4', 'L1']);
 
 function bytesToBase64(bytes) {
   let binary = '';
@@ -20,6 +23,20 @@ function base64ToBytes(b64) {
     out[i] = binary.charCodeAt(i);
   }
   return out;
+}
+
+function bytesToHex(bytes) {
+  let hex = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function invalidateSessionKeys() {
+  serverKeyPromise = null;
+  sessionPromise = null;
+  sessionExpiresAt = 0;
 }
 
 async function getServerPublicKey() {
@@ -61,7 +78,12 @@ async function deriveSessionAesKey(serverPubKey) {
     'encrypt',
     'decrypt'
   ]);
-  return { aesKey, clientPubB64: bytesToBase64(clientPubRaw) };
+  const clientPubB64 = bytesToBase64(clientPubRaw);
+  return {
+    aesKey,
+    clientPubB64,
+    clientPubBytes: new TextEncoder().encode(clientPubB64)
+  };
 }
 
 async function getSessionAesKey() {
@@ -71,24 +93,24 @@ async function getSessionAesKey() {
       const serverPubKey = await getServerPublicKey();
       return deriveSessionAesKey(serverPubKey);
     })().catch((err) => {
-      sessionPromise = null;
-      sessionExpiresAt = 0;
+      invalidateSessionKeys();
       throw err;
     });
   }
   return sessionPromise;
 }
 
-/**
- * Send all REST operations over one hidden encrypted endpoint (/api/v1/gw)
- * using cached ECDH P-256 session keys + per-request random IV AES-256-GCM.
- */
-async function invokeOpaque(op, payload = {}) {
-  const { aesKey, clientPubB64 } = await getSessionAesKey();
-
+async function sendEncryptedRequest(op, payload, session) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encoded = new TextEncoder().encode(JSON.stringify({ op, payload, _ts: Date.now() }));
-  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, encoded);
+  const nonce = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+  const encoded = new TextEncoder().encode(
+    JSON.stringify({ op, payload, _ts: Date.now(), _nonce: nonce })
+  );
+  const encrypted = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: session.clientPubBytes },
+    session.aesKey,
+    encoded
+  );
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -101,33 +123,83 @@ async function invokeOpaque(op, payload = {}) {
       signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        k: clientPubB64,
+        k: session.clientPubB64,
         iv: bytesToBase64(iv),
         d: bytesToBase64(encrypted)
       })
     });
-    envelope = await res.json();
+    envelope = await res.json().catch(() => ({}));
+  } catch (networkErr) {
+    if (networkErr?.name !== 'AbortError') {
+      networkErr.isTransportFailure = true;
+    }
+    throw networkErr;
   } finally {
     clearTimeout(timer);
   }
 
   if (!res.ok) {
-    throw new Error(envelope.error || 'Encrypted gateway error');
+    const err = new Error(envelope.error || 'Encrypted gateway error');
+    err.status = res.status;
+    err.code = envelope.code;
+    err.isCipherTransportError = res.status === 400 || envelope.code === 'CIPHER_RETRY';
+    err.isTransportFailure = res.status >= 500;
+    throw err;
   }
 
   const decrypted = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: base64ToBytes(envelope.iv) },
-    aesKey,
+    {
+      name: 'AES-GCM',
+      iv: base64ToBytes(envelope.iv),
+      additionalData: session.clientPubBytes
+    },
+    session.aesKey,
     base64ToBytes(envelope.d)
   );
   const parsed = JSON.parse(new TextDecoder().decode(decrypted));
 
+  if (
+    parsed._nonce !== nonce ||
+    typeof parsed._ts !== 'number' ||
+    Math.abs(Date.now() - parsed._ts) > MAX_RESPONSE_AGE_MS
+  ) {
+    const err = new Error('Invalid gateway cipher response');
+    err.isCipherTransportError = true;
+    throw err;
+  }
+
   if (parsed.status >= 400) {
     const err = new Error(parsed.data?.error || 'Request failed');
     err.status = parsed.status;
+    err.isTransportFailure = parsed.status >= 500;
     throw err;
   }
   return parsed.data;
+}
+
+/**
+ * Send all REST operations over one hidden encrypted endpoint (/api/v1/gw)
+ * using ECDH P-256 session keys, per-request AES-256-GCM AAD, and nonces.
+ */
+async function invokeOpaque(op, payload = {}) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const session = await getSessionAesKey();
+    try {
+      return await sendEncryptedRequest(op, payload, session);
+    } catch (err) {
+      if (attempt === 1) throw err;
+      if (err.isCipherTransportError) {
+        invalidateSessionKeys();
+        continue;
+      }
+      if (IDEMPOTENT_READ_OPS.has(op) && err.isTransportFailure) {
+        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error('Encrypted gateway retry exhausted');
 }
 
 export const gatewayApi = {
@@ -138,6 +210,7 @@ export const gatewayApi = {
   logout: () => invokeOpaque('A4'),
   me: () => invokeOpaque('A5'),
   listProducts: (params = {}) => invokeOpaque('P1', params),
+  getProduct: (id) => invokeOpaque('P2', { id }),
   createProduct: (payload) => invokeOpaque('P3', payload),
   updateProduct: (id, payload) => invokeOpaque('P4', { id, ...payload }),
   deleteProduct: (id) => invokeOpaque('P5', { id }),
