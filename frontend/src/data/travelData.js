@@ -9,7 +9,7 @@ export const CATEGORIES = [
   { id: 'villas', label: 'Villas & Homestays', subtitle: 'Handpicked Private Villas, Cottages & Homestays' },
   { id: 'holidays', label: 'Holiday Packages', subtitle: 'Curated Holidays with Stays, Flights & Transfers' },
   { id: 'trains', label: 'Trains', badge: 'IRCTC', subtitle: 'Official IRCTC Train Search & Live PNR' },
-  { id: 'buses', label: 'Buses', subtitle: 'AC Sleeper, Volvo & Intercity Bus Tickets' },
+  { id: 'buses', label: 'Buses', badge: 'redBus', subtitle: 'Official redBus AC Sleeper, Volvo & Intercity Bus Tickets' },
   { id: 'cabs', label: 'Cabs', subtitle: 'Outstation Cabs, Airport Transfers & Rentals' },
   { id: 'tours', label: 'Tours & Attractions', subtitle: 'Day Trips, Guided Activities & Theme Parks' },
   { id: 'visa', label: 'Visa', subtitle: 'Hassle-Free Tourist & Business Visa Assistance' },
