@@ -4,6 +4,7 @@ import { AppiTripLogo, CategoryIcon } from './components/CategoryIcon.jsx';
 import { HotelDetailPage } from './components/HotelDetailPage.jsx';
 import { HotelRegistrationModal } from './components/HotelRegistrationModal.jsx';
 import { ReviewBookingPage } from './components/ReviewBookingPage.jsx';
+import { DateCalendarPopover } from './components/StayDatePicker.jsx';
 import {
   CATEGORIES,
   DESTINATIONS,
@@ -16,7 +17,7 @@ import {
   VACATION_THEMES
 } from './data/travelData.js';
 import { gatewayApi } from './lib/cipherClient.js';
-import { formatDateDisplay, formatTime12h } from './lib/formatters.js';
+import { formatDateDisplay, formatTime12h, getDefaultStayDates } from './lib/formatters.js';
 
 const HOTELS_PAGE_SIZE = 12;
 
@@ -49,8 +50,10 @@ export default function App() {
   const [activeCategory, setActiveCategory] = useState('hotels');
   const [stayType, setStayType] = useState('upto4');
   const [cityQuery, setCityQuery] = useState('Goa, India');
-  const [checkIn, setCheckIn] = useState('2026-12-27');
-  const [checkOut, setCheckOut] = useState('2026-12-28');
+  const [defaultDates] = useState(() => getDefaultStayDates());
+  const [checkIn, setCheckIn] = useState(defaultDates.checkIn);
+  const [checkOut, setCheckOut] = useState(defaultDates.checkOut);
+  const [datePickerMode, setDatePickerMode] = useState(null);
   const [rooms, setRooms] = useState(1);
   const [adults, setAdults] = useState(2);
   const [guestPopup, setGuestPopup] = useState(false);
@@ -588,35 +591,76 @@ export default function App() {
                 <span className="cell-sub">India &amp; International • Press Enter</span>
               </div>
 
-              <label className="search-cell">
-                <span className="cell-label">Check-In ▾</span>
-                <div className="date-big">
-                  <strong>{checkInInfo.day}</strong> {checkInInfo.monthYear}
-                </div>
-                <span className="cell-sub">{checkInInfo.weekday}</span>
-                <input
-                  type="date"
-                  className="hidden-date"
-                  value={checkIn}
-                  onChange={(e) => setCheckIn(e.target.value)}
-                />
-              </label>
+              <div className={`search-cell ${datePickerMode === 'checkin' ? 'date-active' : ''}`}>
+                <button
+                  type="button"
+                  data-date-trigger="true"
+                  className="date-cell-btn"
+                  onClick={() => {
+                    setGuestPopup(false);
+                    setDatePickerMode((prev) => (prev === 'checkin' ? null : 'checkin'));
+                  }}
+                >
+                  <span className="cell-label">Check-In ▾</span>
+                  <div className="date-big">
+                    <strong>{checkInInfo.day}</strong> {checkInInfo.monthYear}
+                  </div>
+                  <span className="cell-sub">{checkInInfo.weekday}</span>
+                </button>
+                {datePickerMode === 'checkin' && (
+                  <DateCalendarPopover
+                    openMode="checkin"
+                    checkIn={checkIn}
+                    checkOut={checkOut}
+                    onUpdateDates={(nextIn, nextOut) => {
+                      setCheckIn(nextIn);
+                      setCheckOut(nextOut);
+                    }}
+                    onModeChange={setDatePickerMode}
+                    onClose={() => setDatePickerMode(null)}
+                  />
+                )}
+              </div>
 
-              <label className="search-cell">
-                <span className="cell-label">Check-Out ▾</span>
-                <div className="date-big">
-                  <strong>{checkOutInfo.day}</strong> {checkOutInfo.monthYear}
-                </div>
-                <span className="cell-sub">{checkOutInfo.weekday}</span>
-                <input
-                  type="date"
-                  className="hidden-date"
-                  value={checkOut}
-                  onChange={(e) => setCheckOut(e.target.value)}
-                />
-              </label>
+              <div className={`search-cell ${datePickerMode === 'checkout' ? 'date-active' : ''}`}>
+                <button
+                  type="button"
+                  data-date-trigger="true"
+                  className="date-cell-btn"
+                  onClick={() => {
+                    setGuestPopup(false);
+                    setDatePickerMode((prev) => (prev === 'checkout' ? null : 'checkout'));
+                  }}
+                >
+                  <span className="cell-label">Check-Out ▾</span>
+                  <div className="date-big">
+                    <strong>{checkOutInfo.day}</strong> {checkOutInfo.monthYear}
+                  </div>
+                  <span className="cell-sub">{checkOutInfo.weekday}</span>
+                </button>
+                {datePickerMode === 'checkout' && (
+                  <DateCalendarPopover
+                    openMode="checkout"
+                    checkIn={checkIn}
+                    checkOut={checkOut}
+                    onUpdateDates={(nextIn, nextOut) => {
+                      setCheckIn(nextIn);
+                      setCheckOut(nextOut);
+                    }}
+                    onModeChange={setDatePickerMode}
+                    onClose={() => setDatePickerMode(null)}
+                    alignRight
+                  />
+                )}
+              </div>
 
-              <div className="search-cell relative" onClick={() => setGuestPopup((v) => !v)}>
+              <div
+                className="search-cell relative"
+                onClick={() => {
+                  setDatePickerMode(null);
+                  setGuestPopup((v) => !v);
+                }}
+              >
                 <span className="cell-label">Rooms &amp; Guests ▾</span>
                 <div className="date-big">
                   <strong>{rooms}</strong> Room <strong>{adults}</strong> Adults
