@@ -71,6 +71,7 @@ export default function App() {
     hasPrev: false
   });
   const [loadingDeals, setLoadingDeals] = useState(true);
+  const [showcaseHotels, setShowcaseHotels] = useState([]);
   const [toast, setToast] = useState({ type: '', text: '' });
 
   const [wishlistIds, setWishlistIds] = useState([]);
@@ -167,6 +168,34 @@ export default function App() {
     }
   }
 
+  async function fetchShowcaseCatalog() {
+    try {
+      const [p1, p2] = await Promise.all([
+        gatewayApi.listHotels({ page: 1, limit: 50 }),
+        gatewayApi.listHotels({ page: 2, limit: 50 })
+      ]);
+      setShowcaseHotels([...(p1?.hotels || []), ...(p2?.hotels || [])]);
+    } catch {
+      // Showcase cards fall back to paginated products if full snapshot unavailable
+    }
+  }
+
+  function findShowcaseHotel(item) {
+    const pool = showcaseHotels.length > 0 ? showcaseHotels : products;
+    if (item?.preferredMatch) {
+      const preferred = item.preferredMatch.toLowerCase();
+      const matched = pool.find((h) => String(h.name || '').toLowerCase().includes(preferred));
+      if (matched?.hotel_photo) return matched;
+    }
+    const queryKey = String(item?.city || item?.location || '').toLowerCase();
+    if (!queryKey) return null;
+    return (
+      pool.find(
+        (h) => `${h.name || ''} ${h.address || ''}`.toLowerCase().includes(queryKey) && Boolean(h.hotel_photo)
+      ) || null
+    );
+  }
+
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 260);
     window.addEventListener('scroll', onScroll, { passive: true });
@@ -182,7 +211,10 @@ export default function App() {
       } catch {
         setUser(null);
       }
-      await fetchBackendDeals({ page: 1, search: '', price: 'all' });
+      await Promise.all([
+        fetchBackendDeals({ page: 1, search: '', price: 'all' }),
+        fetchShowcaseCatalog()
+      ]);
     })();
   }, []);
 
@@ -786,11 +818,7 @@ export default function App() {
 
           <div className={`popular-bento-grid ${filteredMosaic.length === 1 ? 'single' : ''}`}>
             {filteredMosaic.map((spot, idx) => {
-              const liveMatch = products.find((p) =>
-                String(p.address || p.name || '')
-                  .toLowerCase()
-                  .includes(spot.city.toLowerCase())
-              );
+              const liveMatch = findShowcaseHotel(spot);
               const isHeroTile = activeTheme === 'All Getaways' && idx === 0;
               return (
                 <button
@@ -830,21 +858,34 @@ export default function App() {
             <h2>Flagship Hotel Stores on AppiTrip</h2>
           </div>
           <div className="flagship-grid">
-            {FLAGSHIP_HOTELS.map((brand) => (
-              <button
-                key={brand.name}
-                type="button"
-                className="flagship-item"
-                style={{ background: brand.gradient }}
-                onClick={() => {
-                  setCityQuery(brand.location);
-                  applyCatalogFilter({ search: brand.location, price: priceBucket, scroll: true });
-                }}
-              >
-                <span className="hotel-badge">{brand.tag}</span>
-                <strong>{brand.name}</strong>
-              </button>
-            ))}
+            {FLAGSHIP_HOTELS.map((brand) => {
+              const liveBrand = findShowcaseHotel(brand);
+              return (
+                <button
+                  key={brand.name}
+                  type="button"
+                  className="flagship-item"
+                  style={{ background: brand.gradient }}
+                  onClick={() => {
+                    setCityQuery(brand.location);
+                    applyCatalogFilter({ search: brand.location, price: priceBucket, scroll: true });
+                  }}
+                >
+                  {liveBrand?.hotel_photo && (
+                    <img
+                      src={liveBrand.hotel_photo}
+                      alt={`${brand.name} featured stay`}
+                      className="flagship-bg-img"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  )}
+                  <div className="flagship-scrim" />
+                  <span className="hotel-badge">{brand.tag}</span>
+                  <strong className="flagship-name">{brand.name}</strong>
+                </button>
+              );
+            })}
           </div>
         </section>
 
