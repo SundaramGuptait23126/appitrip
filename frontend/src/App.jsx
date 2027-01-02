@@ -848,7 +848,7 @@ export default function App() {
           </div>
         </section>
 
-        {/* Live Backend Listings & Partner Property CRUD (MySQL + Encrypted Redis + JWT) */}
+        {/* Live Encrypted Property Listings & Admin Catalog */}
         <section ref={dealsSectionRef} className="section-card">
           <div className="deals-header">
             <div>
@@ -857,7 +857,7 @@ export default function App() {
                 {appliedSearch ? ` — "${appliedSearch}"` : ''}
               </h2>
               <p className="muted-sub">
-                Fetched via encrypted cipher gateway • MySQL &amp; Redis backend
+                End-to-end encrypted via ECDH P-256 &amp; AES-256-GCM cipher gateway
               </p>
             </div>
             <div className="deals-actions">
@@ -1116,7 +1116,7 @@ export default function App() {
             <div>
               <h4>SECURITY &amp; TRUST</h4>
               <p>ECDH P-256 + AES-256-GCM Cipher</p>
-              <p>PostgreSQL Transactional Bookings</p>
+              <p>Encrypted Transactional Bookings</p>
               <p>24×7 Email OTP &amp; Voucher Alerts</p>
             </div>
             <div>
@@ -1206,7 +1206,7 @@ export default function App() {
           setEditingHotel(null);
         }}
         onSaved={(wasEdit) => {
-          showNotice('success', wasEdit ? 'Hotel updated in MySQL & Redis!' : 'Hotel registered on AppiTrip!');
+          showNotice('success', wasEdit ? 'Hotel details updated on AppiTrip!' : 'Hotel registered on AppiTrip!');
           fetchBackendDeals();
         }}
       />
