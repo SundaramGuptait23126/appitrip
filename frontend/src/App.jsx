@@ -7,10 +7,13 @@ import { ReviewBookingPage } from './components/ReviewBookingPage.jsx';
 import {
   CATEGORIES,
   DESTINATIONS,
+  FARE_CHIPS,
   FLAGSHIP_HOTELS,
   OFFERS,
   OFFER_TABS,
-  TRENDING_SEARCHES
+  POPULAR_MOSAIC,
+  TRENDING_SEARCHES,
+  VACATION_THEMES
 } from './data/travelData.js';
 import { gatewayApi } from './lib/cipherClient.js';
 import { formatDateDisplay, formatTime12h } from './lib/formatters.js';
@@ -54,6 +57,8 @@ export default function App() {
   const [priceBucket, setPriceBucket] = useState('all');
 
   const [offerTab, setOfferTab] = useState('Hotels');
+  const [fareChip, setFareChip] = useState('regular');
+  const [activeTheme, setActiveTheme] = useState('All Getaways');
   const [products, setProducts] = useState([]);
   const [appliedSearch, setAppliedSearch] = useState('');
   const [hotelPage, setHotelPage] = useState(1);
@@ -191,6 +196,17 @@ export default function App() {
     const matches = OFFERS.filter((o) => o.category === offerTab);
     return matches.length > 0 ? matches : OFFERS;
   }, [offerTab]);
+
+  const filteredMosaic = useMemo(() => {
+    if (activeTheme === 'All Getaways') return POPULAR_MOSAIC;
+    const matched = POPULAR_MOSAIC.filter((m) => m.theme === activeTheme);
+    return matched.length > 0 ? matched : POPULAR_MOSAIC;
+  }, [activeTheme]);
+
+  function copyPromoCode(code) {
+    navigator.clipboard?.writeText(code).catch(() => {});
+    showNotice('success', `Promo code ${code} copied! Apply at checkout.`);
+  }
 
   const checkInInfo = formatDateDisplay(checkIn);
   const checkOutInfo = formatDateDisplay(checkOut);
@@ -378,7 +394,7 @@ export default function App() {
         </div>
       </div>
 
-      {/* Scenic Hero Header (matches Screenshot 1) */}
+      {/* Panoramic Hero Banner (MMT Dark Horizon + Goibibo Coral Glow & Curved Arc) */}
       <header id="top" className="hero-banner">
         <div className="hero-scenery" aria-hidden="true" />
 
@@ -462,8 +478,13 @@ export default function App() {
           </div>
         </nav>
 
-        {/* Floating Category Bar + Main Search Widget */}
+        {/* Floating Category Bar + Main Search Widget (MMT x Goibibo) */}
         <div className="search-wrapper">
+          <div className="hero-headline-row">
+            <span className="hero-kicker">🔒 Cipher-Protected Travel • Instant Confirmation</span>
+            <h1 className="hero-headline">Book Hotels, Holidays &amp; Verified Stays on AppiTrip</h1>
+          </div>
+
           <div className="category-strip">
             {CATEGORIES.map((cat) => (
               <button
@@ -472,6 +493,7 @@ export default function App() {
                 className={`cat-tab ${activeCategory === cat.id ? 'active' : ''}`}
                 onClick={() => handleCategorySelect(cat.id)}
               >
+                {cat.badge && <span className="cat-mini-badge">{cat.badge}</span>}
                 <CategoryIcon id={cat.id} active={activeCategory === cat.id} />
                 <span>{cat.label}</span>
               </button>
@@ -506,7 +528,7 @@ export default function App() {
                     checked={stayType === 'hourly'}
                     onChange={() => setStayType('hourly')}
                   />
-                  Hourly stays <span className="new-tag">new</span>
+                  Hourly Stays <span className="new-tag">new</span>
                 </label>
               </div>
 
@@ -521,9 +543,15 @@ export default function App() {
                   className="city-input"
                   value={cityQuery}
                   onChange={(e) => setCityQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSearch();
+                    }
+                  }}
                   placeholder="Enter city or property..."
                 />
-                <span className="cell-sub">India</span>
+                <span className="cell-sub">India &amp; International • Press Enter</span>
               </div>
 
               <label className="search-cell">
@@ -610,8 +638,31 @@ export default function App() {
               </div>
             </div>
 
+            {/* Goibibo-Inspired Special Savings & Fare Chips */}
+            <div className="fare-chips-row">
+              <span className="fare-row-label">Select Fare Benefit:</span>
+              <div className="fare-chips-scroll">
+                {FARE_CHIPS.map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    className={`fare-chip ${fareChip === chip.id ? 'active' : ''}`}
+                    onClick={() => setFareChip(chip.id)}
+                  >
+                    <div className="fare-chip-top">
+                      <strong>{chip.label}</strong>
+                      {chip.badge && (
+                        <span className={`fare-mini-tag ${chip.badge.toLowerCase()}`}>{chip.badge}</span>
+                      )}
+                    </div>
+                    <small>{chip.sub}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="trending-row">
-              <span>Trending Searches:</span>
+              <span>Trending Destinations:</span>
               {TRENDING_SEARCHES.map((place) => (
                 <button
                   key={place}
@@ -644,16 +695,20 @@ export default function App() {
             </button>
           </div>
         </div>
+
+        <svg className="hero-wave" viewBox="0 0 1440 56" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0,0 C420,56 1020,56 1440,0 L1440,56 L0,56 Z" fill="#f1f4f9" />
+        </svg>
       </header>
 
       <main className="main-content">
         {toast.text && <div className={`toast-banner ${toast.type}`}>{toast.text}</div>}
 
-        {/* Offers Section (matches Screenshot 1 bottom) */}
+        {/* Offers For You (Goibibo Deal Carousel x MMT Category Tabs) */}
         <section className="section-card">
           <div className="offers-header">
             <div className="offers-left">
-              <h2>Offers</h2>
+              <h2>Offers For You</h2>
               <div className="offer-tabs">
                 {OFFER_TABS.map((tab) => (
                   <button
@@ -669,13 +724,13 @@ export default function App() {
             </div>
             <button
               type="button"
-              className="view-all-btn"
+              className="view-all-outline-pill"
               onClick={() => {
                 setOfferTab('All Offers');
                 applyCatalogFilter({ search: '', price: 'all' });
               }}
             >
-              VIEW ALL →
+              View All Deals →
             </button>
           </div>
 
@@ -683,25 +738,89 @@ export default function App() {
             {filteredOffers.map((offer) => (
               <article key={offer.id} className="offer-card">
                 <div className="offer-thumb" style={{ background: offer.accent }}>
+                  <span className="offer-status-pill">{offer.status}</span>
                   <span>{offer.badge}</span>
                 </div>
                 <div className="offer-body">
-                  <span className="tnc">T&amp;C&apos;S APPLY</span>
+                  <div className="offer-top-meta">
+                    <span className="offer-validity">{offer.validity}</span>
+                    <span className="tnc">T&amp;C&apos;S APPLY</span>
+                  </div>
                   <h3>{offer.title}</h3>
                   <p>{offer.subtitle}</p>
                   <div className="offer-footer">
                     <span className="offer-code">Code: {offer.code}</span>
                     <button
                       type="button"
-                      className="book-link"
-                      onClick={() => showNotice('success', `Promo code ${offer.code} copied!`)}
+                      className="book-link coral"
+                      onClick={() => copyPromoCode(offer.code)}
                     >
-                      BOOK NOW
+                      COPY &amp; BOOK
                     </button>
                   </div>
                 </div>
               </article>
             ))}
+          </div>
+        </section>
+
+        {/* Popular Destinations Asymmetric Bento Showcase (Goibibo Inspired) */}
+        <section className="section-card">
+          <div className="offers-header">
+            <div className="offers-left">
+              <h2>Popular Destinations</h2>
+              <div className="offer-tabs">
+                {VACATION_THEMES.map((theme) => (
+                  <button
+                    key={theme}
+                    type="button"
+                    className={activeTheme === theme ? 'active' : ''}
+                    onClick={() => setActiveTheme(theme)}
+                  >
+                    {theme}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className={`popular-bento-grid ${filteredMosaic.length === 1 ? 'single' : ''}`}>
+            {filteredMosaic.map((spot, idx) => {
+              const liveMatch = products.find((p) =>
+                String(p.address || p.name || '')
+                  .toLowerCase()
+                  .includes(spot.city.toLowerCase())
+              );
+              const isHeroTile = activeTheme === 'All Getaways' && idx === 0;
+              return (
+                <button
+                  key={spot.city}
+                  type="button"
+                  className={`bento-tile ${isHeroTile ? 'tall' : ''}`}
+                  style={{ background: spot.gradient }}
+                  onClick={() => {
+                    setCityQuery(spot.city);
+                    applyCatalogFilter({ search: spot.city, price: priceBucket, scroll: true });
+                  }}
+                >
+                  {liveMatch?.hotel_photo && (
+                    <img
+                      src={liveMatch.hotel_photo}
+                      alt={`${spot.city} featured stay`}
+                      className="bento-bg-img"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  )}
+                  <div className="bento-scrim" />
+                  <div className="bento-content">
+                    <span className="bento-tag">{spot.tag}</span>
+                    <h3>{spot.city}</h3>
+                    <p>{spot.tagline}</p>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </section>
 
@@ -789,6 +908,7 @@ export default function App() {
                             <span>APPITRIP VERIFIED STAY</span>
                           </div>
                         )}
+                        <span className="stay-verified-badge">✓ Verified Stay</span>
                         <button
                           type="button"
                           className={`wish-btn overlay ${isWish ? 'active' : ''}`}
@@ -832,8 +952,16 @@ export default function App() {
 
                         <div className="deal-footer">
                           <div>
+                            <div className="price-strike-row">
+                              <span className="mrp-mini">
+                                ₹{Math.round(Number(item.price) * 1.35).toLocaleString('en-IN')}
+                              </span>
+                              {item.stock <= 10 && (
+                                <span className="urgency-mini">Only {item.stock} left</span>
+                              )}
+                            </div>
                             <strong className="deal-price">₹{Number(item.price).toLocaleString('en-IN')}</strong>
-                            <span className="deal-stock"> / night • {item.stock} rooms</span>
+                            <span className="deal-stock"> / night</span>
                           </div>
                           <div className="deal-btns">
                             <button
@@ -927,8 +1055,9 @@ export default function App() {
           )}
         </section>
 
-        {/* Destinations 3x4 Grid (matches Screenshot 2) */}
+        {/* Destinations 3x4 Grid (MMT Directory) */}
         <section className="section-card">
+          <h2 className="dir-heading">Explore Hotels Across Popular Cities</h2>
           <div className="destinations-grid">
             {DESTINATIONS.map((dest) => (
               <button
@@ -951,7 +1080,61 @@ export default function App() {
             ))}
           </div>
         </section>
+
+        {/* Savings & Trust Footer (Goibibo Style Strip) */}
+        <section className="app-promo-strip">
+          <div>
+            <span className="promo-kicker">APPITRIP EXCLUSIVE SAVINGS</span>
+            <h3>Save Extra 10% on First Hotel Booking — Use Code APPITRIP10</h3>
+            <p>Zero hidden charges • Instant email booking vouchers • Verified guest ratings</p>
+          </div>
+          <button
+            type="button"
+            className="promo-copy-cta"
+            onClick={() => copyPromoCode('APPITRIP10')}
+          >
+            Copy Code: APPITRIP10
+          </button>
+        </section>
       </main>
+
+      <footer className="site-footer">
+        <div className="footer-inner">
+          <div className="footer-cols">
+            <div>
+              <h4>OUR PRODUCTS</h4>
+              <p>Domestic &amp; International Hotels</p>
+              <p>Holiday Packages &amp; Resorts</p>
+              <p>Authorised IRCTC Train Portal</p>
+            </div>
+            <div>
+              <h4>POPULAR CITIES</h4>
+              <p>Goa • Mumbai • New Delhi</p>
+              <p>Jaipur • Manali • Bangalore</p>
+              <p>Dubai • Singapore • Bangkok</p>
+            </div>
+            <div>
+              <h4>SECURITY &amp; TRUST</h4>
+              <p>ECDH P-256 + AES-256-GCM Cipher</p>
+              <p>PostgreSQL Transactional Bookings</p>
+              <p>24×7 Email OTP &amp; Voucher Alerts</p>
+            </div>
+            <div>
+              <h4>SUPPORTED PAYMENTS</h4>
+              <div className="trust-badges-row">
+                <span>UPI</span>
+                <span>VISA</span>
+                <span>MasterCard</span>
+                <span>RuPay</span>
+              </div>
+            </div>
+          </div>
+          <div className="footer-bottom">
+            <AppiTripLogo dark />
+            <span>© 2027 AppiTrip Travel Platform • Inspired by MakeMyTrip &amp; Goibibo</span>
+          </div>
+        </div>
+      </footer>
         </>
       )}
 
