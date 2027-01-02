@@ -49,6 +49,7 @@ export function HotelReviewsSection({
   const [hoverStar, setHoverStar] = useState(0);
   const [feedbackInput, setFeedbackInput] = useState('');
   const [myReviewId, setMyReviewId] = useState(null);
+  const [canReview, setCanReview] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   async function loadReviews(targetPage = 1, targetRating = ratingFilter) {
@@ -61,6 +62,7 @@ export function HotelReviewsSection({
         ...(targetRating !== 'all' ? { rating: targetRating } : {})
       });
       setReviews(data.reviews || []);
+      setCanReview(Boolean(data.canReview));
       if (data.summary) {
         setSummary(data.summary);
         onSummaryChange?.(data.summary);
@@ -78,6 +80,7 @@ export function HotelReviewsSection({
         setStarInput(5);
       }
     } catch (err) {
+      setCanReview(false);
       onNotify?.('error', err.message || 'Could not load hotel reviews');
     } finally {
       setLoading(false);
@@ -92,8 +95,12 @@ export function HotelReviewsSection({
   async function handleSubmit(e) {
     e.preventDefault();
     if (!user) {
-      onNotify?.('error', 'Please login first to rate and review this hotel');
+      onNotify?.('error', 'Please login first to check your booking eligibility');
       onRequireLogin?.();
+      return;
+    }
+    if (!canReview) {
+      onNotify?.('error', 'Only guests with a completed booking for this hotel can rate and review');
       return;
     }
     const cleanFeedback = feedbackInput.trim();
@@ -193,69 +200,88 @@ export function HotelReviewsSection({
           </div>
         </div>
 
-        {/* Right: Auth-Linked Star Rating & Feedback Composer */}
-        <form className="review-form-box" onSubmit={handleSubmit}>
-          <div className="review-form-head">
-            <h3>{myReviewId ? 'Update Your Review' : 'Rate & Review This Hotel'}</h3>
-            {user ? (
+        {/* Right: Verified-Booking-Only Rating & Feedback Composer */}
+        {user && canReview ? (
+          <form className="review-form-box" onSubmit={handleSubmit}>
+            <div className="review-form-head">
+              <h3>{myReviewId ? 'Update Your Review' : 'Rate & Review This Hotel'}</h3>
               <span className="auth-link-pill">
-                Posting as <strong>{user.name}</strong>
+                Verified Guest • <strong>{user.name}</strong>
               </span>
+            </div>
+
+            <div className="star-picker-row">
+              {[1, 2, 3, 4, 5].map((star) => (
+                <button
+                  key={star}
+                  type="button"
+                  className={`star-pick-btn ${star <= activeStars ? 'lit' : ''}`}
+                  onMouseEnter={() => setHoverStar(star)}
+                  onMouseLeave={() => setHoverStar(0)}
+                  onClick={() => setStarInput(star)}
+                  aria-label={`Rate ${star} stars`}
+                >
+                  ★
+                </button>
+              ))}
+              <span className="star-pick-label">
+                {starInput} ★ — {REVIEW_LABELS[starInput]}
+              </span>
+            </div>
+
+            <textarea
+              className="review-textarea"
+              rows={3}
+              maxLength={1000}
+              value={feedbackInput}
+              onChange={(e) => setFeedbackInput(e.target.value)}
+              placeholder="Share your experience (rooms, location, check-in, cleanliness)..."
+            />
+
+            <div className="review-form-actions">
+              {myReviewId && (
+                <button
+                  type="button"
+                  className="mini-btn danger"
+                  disabled={submitting}
+                  onClick={() => handleDelete(myReviewId)}
+                >
+                  Delete My Review
+                </button>
+              )}
+              <button type="submit" className="primary-pill" disabled={submitting}>
+                {submitting ? 'Saving...' : myReviewId ? 'Update Review' : 'Submit Review'}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="review-form-box review-locked-box">
+            <div className="review-form-head">
+              <h3>Ratings &amp; Reviews (View Only)</h3>
+              <span className="review-locked-badge">✓ Verified Bookings Only</span>
+            </div>
+            {loading && user ? (
+              <p className="review-locked-note">Checking your booking status for this hotel...</p>
+            ) : !user ? (
+              <>
+                <p className="review-locked-note">
+                  Only guests who have completed a booking for this hotel can rate or submit a
+                  review. All visitors can browse verified ratings and feedback below.
+                </p>
+                <div className="review-form-actions">
+                  <button type="button" className="mini-btn" onClick={() => onRequireLogin?.()}>
+                    Login to Verify Booking
+                  </button>
+                </div>
+              </>
             ) : (
-              <button type="button" className="mini-btn" onClick={() => onRequireLogin?.()}>
-                Login Required to Post
-              </button>
+              <p className="review-locked-note">
+                Signed in as <strong>{user.name}</strong>. Complete a booking at this hotel to
+                unlock star ratings and review posting.
+              </p>
             )}
           </div>
-
-          <div className="star-picker-row">
-            {[1, 2, 3, 4, 5].map((star) => (
-              <button
-                key={star}
-                type="button"
-                className={`star-pick-btn ${star <= activeStars ? 'lit' : ''}`}
-                onMouseEnter={() => setHoverStar(star)}
-                onMouseLeave={() => setHoverStar(0)}
-                onClick={() => setStarInput(star)}
-                aria-label={`Rate ${star} stars`}
-              >
-                ★
-              </button>
-            ))}
-            <span className="star-pick-label">
-              {starInput} ★ — {REVIEW_LABELS[starInput]}
-            </span>
-          </div>
-
-          <textarea
-            className="review-textarea"
-            rows={3}
-            maxLength={1000}
-            value={feedbackInput}
-            onChange={(e) => setFeedbackInput(e.target.value)}
-            placeholder={
-              user
-                ? 'Share your experience (rooms, location, check-in, cleanliness)...'
-                : 'Login with your AppiTrip account to leave a star rating and feedback...'
-            }
-          />
-
-          <div className="review-form-actions">
-            {myReviewId && (
-              <button
-                type="button"
-                className="mini-btn danger"
-                disabled={submitting}
-                onClick={() => handleDelete(myReviewId)}
-              >
-                Delete My Review
-              </button>
-            )}
-            <button type="submit" className="primary-pill" disabled={submitting}>
-              {submitting ? 'Saving...' : myReviewId ? 'Update Review' : 'Submit Review'}
-            </button>
-          </div>
-        </form>
+        )}
       </div>
 
       {/* Reviews List */}
