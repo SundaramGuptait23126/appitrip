@@ -856,9 +856,6 @@ export default function App() {
                 AppiTrip Live Stays &amp; Travel Packages
                 {appliedSearch ? ` — "${appliedSearch}"` : ''}
               </h2>
-              <p className="muted-sub">
-                End-to-end encrypted via ECDH P-256 &amp; AES-256-GCM cipher gateway
-              </p>
             </div>
             <div className="deals-actions">
               <button type="button" className="secondary-pill" onClick={fetchBackendDeals}>
