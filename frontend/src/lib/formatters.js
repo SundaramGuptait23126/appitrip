@@ -8,6 +8,40 @@ export function formatTime12h(time24) {
   return `${String(h12).padStart(2, '0')}:${mStr} ${suffix}`;
 }
 
+export function toIsoDate(dt) {
+  const year = dt.getFullYear();
+  const month = String(dt.getMonth() + 1).padStart(2, '0');
+  const day = String(dt.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function addDaysIso(isoDate, days) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || ''));
+  const base = match
+    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    : new Date();
+  return toIsoDate(new Date(base.getFullYear(), base.getMonth(), base.getDate() + days));
+}
+
+export function getDefaultStayDates() {
+  const checkIn = toIsoDate(new Date());
+  return {
+    checkIn,
+    checkOut: addDaysIso(checkIn, 1)
+  };
+}
+
+export function applyStayDateSelection(mode, selectedIso, currentCheckIn, currentCheckOut) {
+  if (mode === 'checkin') {
+    const checkOut = currentCheckOut > selectedIso ? currentCheckOut : addDaysIso(selectedIso, 1);
+    return { checkIn: selectedIso, checkOut, nextMode: 'checkout' };
+  }
+  if (selectedIso <= currentCheckIn) {
+    return { checkIn: selectedIso, checkOut: addDaysIso(selectedIso, 1), nextMode: 'checkout' };
+  }
+  return { checkIn: currentCheckIn, checkOut: selectedIso, nextMode: null };
+}
+
 export function formatDateDisplay(isoDate) {
   const dt = new Date(`${isoDate}T00:00:00`);
   if (Number.isNaN(dt.getTime())) {
