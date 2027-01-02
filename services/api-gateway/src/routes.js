@@ -11,7 +11,8 @@ const bookingUrl = () => process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:40
 const reviewUrl = () => process.env.REVIEW_SERVICE_URL || 'http://127.0.0.1:4005';
 
 const PARTNER_URLS = {
-  trains: () => process.env.PARTNER_TRAINS_URL || 'https://www.irctc.co.in/nget/train-search'
+  trains: () => process.env.PARTNER_TRAINS_URL || 'https://www.irctc.co.in/nget/train-search',
+  buses: () => process.env.PARTNER_BUSES_URL || 'https://www.redbus.in/'
 };
 
 // Encrypted partner link resolver (URL stays hidden on backend & encrypted over cipher suite)
