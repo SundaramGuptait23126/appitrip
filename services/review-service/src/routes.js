@@ -60,6 +60,31 @@ async function verifyHotelExists(hotelId) {
   return true;
 }
 
+/** Verify whether authenticated user has a confirmed/completed booking for this hotel via booking-service. */
+async function verifyUserBookedHotel(hotelId, userId) {
+  if (!userId) return false;
+  const baseUrl = (process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:4004').replace(/\/$/, '');
+  const resp = await fetch(
+    `${baseUrl}/bookings/eligibility/${encodeURIComponent(hotelId)}`,
+    {
+      method: 'GET',
+      headers: {
+        'x-internal-secret': process.env.INTERNAL_SERVICE_SECRET || '',
+        'x-user-id': String(userId)
+      },
+      signal: AbortSignal.timeout(5_000)
+    }
+  );
+
+  if (resp.status === 401 || resp.status === 404) return false;
+  if (!resp.ok) {
+    throw new Error(`booking-service eligibility check failed (${resp.status})`);
+  }
+
+  const data = await resp.json();
+  return Boolean(data?.eligible);
+}
+
 function validateReviewInput(body) {
   const hotelId = Number(body?.hotel_id);
   if (!Number.isInteger(hotelId) || hotelId <= 0) {
@@ -179,7 +204,7 @@ router.get('/hotel/:hotelId', async (req, res) => {
     const ratingFilter = Number.isInteger(rawRating) && rawRating >= 1 && rawRating <= 5 ? rawRating : null;
     const { userId } = getAuthContext(req);
 
-    const [pagePayload, myReviewRow] = await Promise.all([
+    const [pagePayload, myReviewRow, canReview] = await Promise.all([
       fetchHotelReviewPage(hotelId, page, limit, ratingFilter),
       userId
         ? ensureReviewSchema()
@@ -194,12 +219,14 @@ router.get('/hotel/:hotelId', async (req, res) => {
               )
             )
             .then((r) => (r.rows[0] ? formatReviewRow(r.rows[0]) : null))
-        : Promise.resolve(null)
+        : Promise.resolve(null),
+      userId ? verifyUserBookedHotel(hotelId, userId).catch(() => false) : Promise.resolve(false)
     ]);
 
     return res.json({
       ...pagePayload,
-      myReview: myReviewRow
+      myReview: myReviewRow,
+      canReview: Boolean(canReview)
     });
   } catch (err) {
     console.error('[review-service] list hotel reviews error:', err.message);
@@ -289,9 +316,17 @@ router.post('/', async (req, res) => {
     }
     const { hotelId, rating, feedback, reviewerName } = parsed.value;
 
-    const hotelExists = await verifyHotelExists(hotelId);
+    const [hotelExists, hasCompletedBooking] = await Promise.all([
+      verifyHotelExists(hotelId),
+      verifyUserBookedHotel(hotelId, userId)
+    ]);
     if (!hotelExists) {
       return res.status(404).json({ error: 'Hotel not found' });
+    }
+    if (!hasCompletedBooking) {
+      return res.status(403).json({
+        error: 'Only guests who have completed a booking for this hotel can rate and submit a review.'
+      });
     }
 
     await ensureReviewSchema();
