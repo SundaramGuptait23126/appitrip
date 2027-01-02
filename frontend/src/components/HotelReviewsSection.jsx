@@ -140,7 +140,7 @@ export function HotelReviewsSection({
     <section className="detail-main-card reviews-section-card">
       <div className="reviews-header-row">
         <div>
-          <span className="admin-tag">VERIFIED GUEST FEEDBACK • POSTGRESQL</span>
+          <span className="admin-tag">VERIFIED GUEST FEEDBACK</span>
           <h2>Ratings &amp; Guest Reviews ({summary.totalReviews})</h2>
         </div>
 
