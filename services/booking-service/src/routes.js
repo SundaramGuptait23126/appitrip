@@ -199,6 +199,46 @@ router.get('/', async (req, res) => {
   }
 });
 
+router.get('/eligibility/:hotelId', async (req, res) => {
+  try {
+    const userId = getAuthenticatedUserId(req);
+    if (!userId) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    const hotelId = Number(req.params.hotelId);
+    if (!Number.isInteger(hotelId) || hotelId <= 0) {
+      return res.status(400).json({ error: 'Invalid hotel ID' });
+    }
+
+    const bookingNs = `bookings:${userId}`;
+    const logicalKey = `elig:h${hotelId}`;
+    const cached = await getVersionedEncryptedCache(bookingNs, logicalKey, 120);
+    if (cached.hit && cached.data && typeof cached.data.eligible === 'boolean') {
+      return res.json(cached.data);
+    }
+
+    await ensureBookingSchema();
+    const pool = getPool();
+    const { rows } = await pool.query(
+      `SELECT 1
+       FROM bookings
+       WHERE user_id = $1
+         AND hotel_id = $2
+         AND status IN ('confirmed', 'completed')
+       LIMIT 1`,
+      [userId, hotelId]
+    );
+
+    const payload = { eligible: rows.length > 0 };
+    setVersionedEncryptedCache(bookingNs, logicalKey, payload, 120, cached.version).catch(() => {});
+    return res.json(payload);
+  } catch (err) {
+    console.error('[booking-service] eligibility error:', err.message);
+    return res.status(500).json({ error: 'Failed to verify booking eligibility' });
+  }
+});
+
 router.post('/', async (req, res) => {
   try {
     const userId = getAuthenticatedUserId(req);
