@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { formatDateDisplay, formatTime12h } from '../lib/formatters.js';
 import { HotelReviewsSection } from './HotelReviewsSection.jsx';
+import { DateCalendarPopover } from './StayDatePicker.jsx';
 
 export function HotelDetailPage({
   hotel,
@@ -21,6 +22,7 @@ export function HotelDetailPage({
   const [expandedAbout, setExpandedAbout] = useState(false);
   const [roomTier, setRoomTier] = useState('deluxe');
   const [reviewSummary, setReviewSummary] = useState(null);
+  const [datePickerMode, setDatePickerMode] = useState(null);
 
   if (!hotel) return null;
 
@@ -53,27 +55,53 @@ export function HotelDetailPage({
               <strong>{hotel.name}</strong>
             </div>
 
-            <label className="dpill date-pill">
-              <small>CHECK-IN</small>
-              <strong>{checkInInfo.shortLabel}</strong>
-              <input
-                type="date"
-                className="hidden-date"
-                value={checkIn}
-                onChange={(e) => onUpdateDates(e.target.value, checkOut)}
-              />
-            </label>
+            <div className="dpill-anchor">
+              <button
+                type="button"
+                data-date-trigger="true"
+                className={`dpill date-pill ${datePickerMode === 'checkin' ? 'active-pill' : ''}`}
+                onClick={() =>
+                  setDatePickerMode((prev) => (prev === 'checkin' ? null : 'checkin'))
+                }
+              >
+                <small>CHECK-IN ▾</small>
+                <strong>{checkInInfo.shortLabel}</strong>
+              </button>
+              {datePickerMode === 'checkin' && (
+                <DateCalendarPopover
+                  openMode="checkin"
+                  checkIn={checkIn}
+                  checkOut={checkOut}
+                  onUpdateDates={onUpdateDates}
+                  onModeChange={setDatePickerMode}
+                  onClose={() => setDatePickerMode(null)}
+                />
+              )}
+            </div>
 
-            <label className="dpill date-pill">
-              <small>CHECK-OUT</small>
-              <strong>{checkOutInfo.shortLabel}</strong>
-              <input
-                type="date"
-                className="hidden-date"
-                value={checkOut}
-                onChange={(e) => onUpdateDates(checkIn, e.target.value)}
-              />
-            </label>
+            <div className="dpill-anchor">
+              <button
+                type="button"
+                data-date-trigger="true"
+                className={`dpill date-pill ${datePickerMode === 'checkout' ? 'active-pill' : ''}`}
+                onClick={() =>
+                  setDatePickerMode((prev) => (prev === 'checkout' ? null : 'checkout'))
+                }
+              >
+                <small>CHECK-OUT ▾</small>
+                <strong>{checkOutInfo.shortLabel}</strong>
+              </button>
+              {datePickerMode === 'checkout' && (
+                <DateCalendarPopover
+                  openMode="checkout"
+                  checkIn={checkIn}
+                  checkOut={checkOut}
+                  onUpdateDates={onUpdateDates}
+                  onModeChange={setDatePickerMode}
+                  onClose={() => setDatePickerMode(null)}
+                />
+              )}
+            </div>
 
             <div className="dpill">
               <small>ROOMS &amp; GUESTS</small>
