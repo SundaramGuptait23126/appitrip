@@ -313,15 +313,17 @@ export default function App() {
     }
   }
 
+  const PARTNER_CATEGORIES = new Set(['trains', 'buses']);
+
   async function handleCategorySelect(catId) {
     setActiveCategory(catId);
-    if (catId !== 'trains') return;
+    if (!PARTNER_CATEGORIES.has(catId)) return;
 
     const popup = window.open('', '_blank');
     if (popup) popup.opener = null;
 
     try {
-      const { url } = await gatewayApi.resolvePartner('trains');
+      const { url } = await gatewayApi.resolvePartner(catId);
       if (!url || !url.startsWith('https://')) {
         throw new Error('Invalid redirect URL');
       }
@@ -332,7 +334,7 @@ export default function App() {
       }
     } catch (err) {
       if (popup && !popup.closed) popup.close();
-      showNotice('error', err.message || 'Unable to open Trains portal');
+      showNotice('error', err.message || 'Unable to open partner portal');
     }
   }
 
