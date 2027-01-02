@@ -99,6 +99,30 @@ function getClientAesKey(clientPubB64) {
   return aesKey;
 }
 
+const seenNonces = new Map();
+const MAX_TRACKED_NONCES = 2000;
+
+function consumeClientNonce(nonce, now) {
+  for (const [seenKey, seenAt] of seenNonces) {
+    if (now - seenAt > MAX_ENVELOPE_AGE_MS) {
+      seenNonces.delete(seenKey);
+    }
+  }
+  if (typeof nonce !== 'string' || nonce.length < 16 || nonce.length > 128) {
+    throw new Error('Invalid client nonce');
+  }
+  if (seenNonces.has(nonce)) {
+    throw new Error('Replayed client nonce');
+  }
+  if (seenNonces.size >= MAX_TRACKED_NONCES) {
+    const oldestKey = seenNonces.keys().next().value;
+    if (oldestKey !== undefined) {
+      seenNonces.delete(oldestKey);
+    }
+  }
+  seenNonces.set(nonce, now);
+}
+
 function decryptClientPayload(clientPubB64, ivB64, dataB64) {
   const aesKey = getClientAesKey(clientPubB64);
 
@@ -110,19 +134,25 @@ function decryptClientPayload(clientPubB64, ivB64, dataB64) {
   const tag = raw.subarray(raw.length - 16);
 
   const decipher = crypto.createDecipheriv(ALGO, aesKey, Buffer.from(ivB64, 'base64'));
+  decipher.setAAD(Buffer.from(clientPubB64, 'utf8'));
   decipher.setAuthTag(tag);
   const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
   const parsed = JSON.parse(plain);
 
-  if (typeof parsed._ts !== 'number' || Math.abs(Date.now() - parsed._ts) > MAX_ENVELOPE_AGE_MS) {
+  const now = Date.now();
+  if (typeof parsed._ts !== 'number' || Math.abs(now - parsed._ts) > MAX_ENVELOPE_AGE_MS) {
     throw new Error('Expired client envelope');
   }
+  consumeClientNonce(parsed._nonce, now);
   return { aesKey, parsed };
 }
 
-function encryptClientPayload(aesKey, obj) {
+function encryptClientPayload(aesKey, obj, aad = null) {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv(ALGO, aesKey, iv);
+  if (aad) {
+    cipher.setAAD(Buffer.isBuffer(aad) ? aad : Buffer.from(String(aad), 'utf8'));
+  }
   const encrypted = Buffer.concat([cipher.update(JSON.stringify(obj), 'utf8'), cipher.final()]);
   const out = Buffer.concat([encrypted, cipher.getAuthTag()]);
   return {
@@ -284,6 +314,10 @@ function sendJson(res, status, data, cookies) {
 }
 
 export default async function handler(req, res) {
+  let aesKey = null;
+  let clientPubB64 = null;
+  let requestNonce = null;
+
   try {
     if (req.method === 'GET') {
       const { pubKeyB64 } = getServerEcdh();
@@ -299,10 +333,23 @@ export default async function handler(req, res) {
       return sendJson(res, 400, { error: 'Missing cipher envelope' });
     }
 
-    const { aesKey, parsed } = decryptClientPayload(k, iv, d);
+    clientPubB64 = k;
+    const decrypted = decryptClientPayload(k, iv, d);
+    aesKey = decrypted.aesKey;
+    const { parsed } = decrypted;
+    requestNonce = parsed._nonce;
+
     const route = OP_ROUTES[parsed.op];
     if (!route) {
-      return sendJson(res, 400, encryptClientPayload(aesKey, { status: 400, data: { error: 'Invalid operation' } }));
+      return sendJson(
+        res,
+        200,
+        encryptClientPayload(
+          aesKey,
+          { status: 400, data: { error: 'Invalid operation' }, _nonce: requestNonce, _ts: Date.now() },
+          clientPubB64
+        )
+      );
     }
 
     const cookies = parseCookies(req.headers.cookie);
@@ -353,10 +400,25 @@ export default async function handler(req, res) {
       newCookies = clearAuthCookies(req);
     }
 
-    const encryptedResp = encryptClientPayload(aesKey, result);
+    const encryptedResp = encryptClientPayload(
+      aesKey,
+      { ...result, _nonce: requestNonce, _ts: Date.now() },
+      clientPubB64
+    );
     return sendJson(res, 200, encryptedResp, newCookies);
   } catch (err) {
     console.error('[bff/gw] error:', err.message);
-    return sendJson(res, 500, { error: 'Gateway communication error' });
+    if (aesKey && clientPubB64 && requestNonce) {
+      return sendJson(
+        res,
+        200,
+        encryptClientPayload(
+          aesKey,
+          { status: 502, data: { error: 'Gateway communication error' }, _nonce: requestNonce, _ts: Date.now() },
+          clientPubB64
+        )
+      );
+    }
+    return sendJson(res, 400, { error: 'Cipher session expired', code: 'CIPHER_RETRY' });
   }
 }
