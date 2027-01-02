@@ -45,6 +45,7 @@ export const VACATION_THEMES = [
 export const POPULAR_MOSAIC = [
   {
     city: 'Goa',
+    preferredMatch: 'Taj Exotica Resort & Spa, Goa',
     theme: 'Beach Vacations',
     tagline: 'Sun-kissed beaches, infinity pools & vibrant nightlife stays',
     tag: 'MOST BOOKED',
@@ -53,6 +54,7 @@ export const POPULAR_MOSAIC = [
   },
   {
     city: 'Manali',
+    preferredMatch: 'Apple Country Resort, Manali',
     theme: 'Mountains Calling',
     tagline: 'Snow-capped peaks, pine chalets & Mall Road retreats',
     tag: 'HILL ESCAPE',
@@ -60,6 +62,7 @@ export const POPULAR_MOSAIC = [
   },
   {
     city: 'Jaipur',
+    preferredMatch: 'Rambagh Palace, Jaipur',
     theme: 'Stay Like Royals',
     tagline: 'Palace courtyards, heritage havelis & rooftop dining',
     tag: 'HERITAGE',
@@ -67,6 +70,7 @@ export const POPULAR_MOSAIC = [
   },
   {
     city: 'Dubai',
+    preferredMatch: 'Atlantis The Royal, Dubai',
     theme: 'International Escapes',
     tagline: 'Marina skyline suites, desert resorts & luxury shopping',
     tag: 'LUXURY',
@@ -74,6 +78,7 @@ export const POPULAR_MOSAIC = [
   },
   {
     city: 'Bangkok',
+    preferredMatch: 'Mandarin Oriental, Bangkok',
     theme: 'International Escapes',
     tagline: 'Riverside 5-star icons, street markets & Sukhumvit stays',
     tag: 'TRENDING',
@@ -142,26 +147,30 @@ export const FLAGSHIP_HOTELS = [
   {
     name: 'Taj Hotels',
     tag: 'TAJ',
+    preferredMatch: 'The Taj Mahal Palace, Mumbai',
     gradient: 'linear-gradient(135deg, #1d4ed8 0%, #0f172a 100%)',
     location: 'Mumbai'
   },
   {
     name: 'Lords Hotels & Resorts',
     tag: 'LORDS',
+    preferredMatch: 'Grand Hyatt Goa',
     gradient: 'linear-gradient(135deg, #c2410c 0%, #1e293b 100%)',
     location: 'Goa'
   },
   {
     name: 'DLS & Mountain Retreats',
     tag: 'DLS',
+    preferredMatch: 'Wildflower Hall, An Oberoi Resort, Shimla',
     gradient: 'linear-gradient(135deg, #0f766e 0%, #1e293b 100%)',
-    location: 'Manali'
+    location: 'Shimla'
   },
   {
     name: 'Ginger & City Stays',
     tag: 'GINGER',
+    preferredMatch: 'The Taj Mahal Hotel, New Delhi',
     gradient: 'linear-gradient(135deg, #be123c 0%, #1f2937 100%)',
-    location: 'Delhi'
+    location: 'New Delhi'
   }
 ];
 
